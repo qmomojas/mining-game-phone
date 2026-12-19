@@ -6,6 +6,28 @@ window.Grotto = (() => {
     tau = Math.PI * 2;
   const dusk = new URLSearchParams(location.search).get('art') === 'dusk';
   const palette = dusk ? [0, 0xffc76a, 0x72efae, 0xff7864, 0xdb9cff] : [0, 0x23d3bc, 0xaddb5a, 0xff9250, 0xff87c0];
+  // Material tier is independent of accumulated hammer quality.
+  const tierColors = [0x9eb8cf, 0x35d6c4, 0x96df52, 0xff7836, 0xff74cd];
+  const assets = new Map();
+  function loadTownAsset(key, attach) {
+    if (!T.GLTFLoader || typeof window.fetch !== 'function') return;
+    // Share the meshes across players. Each instance owns its transforms and uniforms.
+    if (!assets.has(key)) {
+      const loader = new T.GLTFLoader();
+      assets.set(
+        key,
+        loader.loadAsync('assets/town/' + key + '.glb').then((file) => file.scene),
+      );
+    }
+    assets
+      .get(key)
+      .then((root) => attach(root.clone()))
+      .catch((err) => {
+        assets.delete(key);
+        console.warn('Could not load town asset', key, err);
+      });
+  }
+  const ready = () => Promise.all(assets.values());
   const tint = (i) => new T.Color(palette[i]);
   const fog = new T.Color(dusk ? 0x384878 : 0x688e81);
   const cloth = dusk ? 0x5563a2 : 0xa34325,
@@ -18,6 +40,207 @@ window.Grotto = (() => {
    vec3 air(vec3 rgb,float d){
      return mix(rgb,haze,smoothstep(1.,25.,d));
    }`;
+  // The origins belong to the scene, not the density field. Bind directly to
+  // each group's position so the floor tint follows groundAt() and placement.
+  const stalls = { sell: { value: new V(1000, 0, 1000) }, forge: { value: new V(1000, 0, 1000) } };
+
+  // Blender supplies flat-shaded pigments; _tint selects dyed canvas, stones,
+  // fire or lamp glass. No point light pass or per-frame texture uploads.
+  function stationMaterial() {
+    return new T.ShaderMaterial({
+      vertexColors: true,
+      side: T.DoubleSide,
+      uniforms: { ...uniforms, brush, ores: { value: palette.slice(1).map((hex) => new T.Color(hex)) } },
+      vertexShader:
+        aerial +
+        `
+        attribute float _tint;
+        uniform float time;
+        uniform vec3 ores[4];
+        uniform float heat;
+        varying vec3 dyed,grain;
+        void main(){
+          vec3 p=position, c=color.rgb;
+          float fire=sin(9.*time)+.45*sin(19.*time+1.);
+          if(_tint==1.) c*=${dusk ? 'vec3(1.62,.72,1.43)' : 'vec3(.89,.99,.94)'};
+          if(_tint==2.)c*=ores[0];
+          if(_tint==3.)c*=ores[1];
+          if(_tint==4.)c*=ores[2];
+          if(_tint==5.)c*=ores[3];
+          if(_tint==6.||_tint==7.){
+            float t=sin(12.*time+p.x*24.+_tint*1.7);
+            p.y+=(p.y-.948)*(.18*t+.09*fire);
+            p.x+=.07*t*(p.y-.94);
+            c.g+=.09*t;
+          }
+          if(_tint<6.){
+            vec3 d=p-vec3(.998,1.1,-.86);
+            float flame=(1.+fire*.075)/(1.+dot(d,d)*3.9);
+            c=c*${dusk ? 'vec3(.84,.84,.97)' : 'vec3(.98,.95,.92)'}+
+              vec3(.04,.045,.08)+vec3(.73,.26,.036)*flame*heat;
+          }
+          vec4 eye=modelViewMatrix*vec4(p,1.);
+          dyed=air(c,length(eye.xyz));
+          grain=vec3(p.x*1.3+p.z*.87,p.y*3.3+p.z*.72,step(_tint,5.));
+          gl_Position=projectionMatrix*eye;
+        }`,
+      fragmentShader: `uniform sampler2D brush;
+        varying vec3 dyed,grain;
+        void main(){
+          float scuff=texture2D(brush,grain.xy).r-.5;
+          gl_FragColor=vec4(dyed*(1.+.46*scuff*grain.z),1.);
+        }`,
+    });
+  }
+
+  function enamel(kind) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 144;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = dusk ? '#272342' : kind === 'sell' ? '#183f3b' : '#5b2928';
+    ctx.fillRect(0, 0, 512, 144);
+    ctx.strokeStyle = '#f4bd64';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (const [x, y] of [
+      [9, 27],
+      [28, 9],
+      [484, 9],
+      [503, 27],
+      [503, 117],
+      [484, 135],
+      [28, 135],
+      [9, 117],
+      [9, 27],
+    ])
+      ctx.lineTo(x, y);
+    ctx.stroke();
+    ctx.font = '900 101px "Noto Serif CJK TC","Noto Sans CJK TC",serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fff0be';
+    for (const [i, char] of [...(kind === 'sell' ? '收購站' : '鍛造坊')].entries())
+      ctx.fillText(char, 141 + i * 115, 74);
+    for (const x of [48, 464]) {
+      ctx.beginPath();
+      ctx.moveTo(x, 44);
+      ctx.lineTo(x + 15, 72);
+      ctx.lineTo(x, 100);
+      ctx.lineTo(x - 15, 72);
+      ctx.fill();
+    }
+    const mesh = new T.Mesh(
+      new T.PlaneGeometry(1.362, 0.384),
+      new T.MeshBasicMaterial({ map: new T.CanvasTexture(canvas) }),
+    );
+    mesh.rotation.y = Math.PI;
+    mesh.position.set(
+      kind === 'sell' ? 0 : -0.52,
+      kind === 'sell' ? 2.116 : 2.124,
+      kind === 'sell' ? -0.68 : -0.696,
+    );
+    return mesh;
+  }
+
+  function station(kind) {
+    const group = new T.Group();
+    group.name = kind;
+    stalls[kind].value = group.position;
+    group.add(enamel(kind));
+    const material = stationMaterial();
+    material.uniforms.heat = { value: kind === 'forge' ? 1 : 0 };
+    loadTownAsset(kind, (root) => {
+      root.traverse((child) => {
+        if (child.isMesh) child.material = material;
+      });
+      group.add(root);
+    });
+    if (kind === 'forge') {
+      const halo = new T.Sprite(
+        new T.SpriteMaterial({
+          color: 0xff751a,
+          map: hearthHalo(),
+          blending: T.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      halo.position.set(0.998, 1.18, -0.833);
+      halo.scale.setScalar(1.87);
+      halo.onBeforeRender = () => {
+        halo.material.opacity = 0.58 + 0.046 * Math.sin(uniforms.time.value * 11);
+      };
+      group.add(halo);
+    }
+    return group;
+  }
+
+  function hearthHalo() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 96;
+    const ctx = c.getContext('2d'),
+      f = ctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+    f.addColorStop(0, 'white');
+    f.addColorStop(0.45, 'rgba(255,213,117,.45)');
+    f.addColorStop(1, 'rgba(255,180,64,0)');
+    ctx.fillStyle = f;
+    ctx.fillRect(0, 0, 96, 96);
+    return new T.CanvasTexture(c);
+  }
+
+  function miner(name, tier) {
+    const group = new T.Group(),
+      arm = new T.Group();
+    group.add(arm);
+    let hash = 0;
+    for (const c of name || '') hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+    const coats = dusk ? [0x9fa8ff, 0x69cedc, 0xdb93b1] : [0xef8b49, 0x51c9bf, 0xbb9ad5];
+    const material = new T.ShaderMaterial({
+      side: T.DoubleSide,
+      vertexColors: true,
+      uniforms: {
+        ...uniforms,
+        brush,
+        coat: { value: new T.Color(coats[hash % coats.length]) },
+        metal: { value: new T.Color() },
+      },
+      vertexShader:
+        aerial +
+        `
+        attribute float _tint;
+        uniform vec3 coat,metal;
+        varying vec3 dyed;
+        varying vec2 uvBrush;
+        void main(){
+          vec4 eye=modelViewMatrix*vec4(position,1.);
+          vec3 c=color.rgb;
+          if(_tint==1.)c*=coat;
+          if(_tint==2.)c*=metal*1.22;
+          float key=smoothstep(-.45,.46,dot(normalMatrix*normal,vec3(-.4,.78,.41)));
+          vec3 tone=c*(.73+.34*key)+vec3(.052,.057,.083)*(1.-key);
+          dyed=air(max(max(c.r,c.g),c.b)>.97?c:tone,length(eye.xyz));
+          uvBrush=vec2(position.x+position.z,position.y)*2.6;
+          gl_Position=projectionMatrix*eye;
+        }`,
+      fragmentShader: `uniform sampler2D brush;varying vec3 dyed;varying vec2 uvBrush;
+        void main(){gl_FragColor=vec4(dyed*(.87+.26*texture2D(brush,uvBrush).r),1.);}`,
+    });
+    function setTier(n) {
+      material.uniforms.metal.value.setHex(tierColors[n] ?? tierColors[0]);
+    }
+    setTier(tier);
+    loadTownAsset('miner', (root) => {
+      const torso = root.getObjectByName('worker'),
+        swing = root.getObjectByName('swing');
+      torso.material = swing.material = material;
+      arm.position.copy(swing.position);
+      swing.position.set(0, 0, 0);
+      arm.add(swing);
+      group.add(torso);
+    });
+    return { group, arm, setTier, dispose: () => material.dispose() };
+  }
+
   // A seamless wash with overlapping dry-brush marks, painted once at startup.
   function wash() {
     const c = document.createElement('canvas');
@@ -113,11 +336,13 @@ window.Grotto = (() => {
   const brush = { value: wash() };
   function rock() {
     return new T.ShaderMaterial({
-      uniforms: { ...uniforms, brush },
+      uniforms: { ...uniforms, ...stalls, brush },
       side: T.BackSide,
       vertexShader:
         aerial +
         `
+      uniform vec3 sell,forge;
+      uniform float time;
       attribute vec3 strata;
       varying vec3 pigment,uvRock,weight;
       varying float contrast;
@@ -153,6 +378,9 @@ window.Grotto = (() => {
         stone+=vec3(.10,.093,.058)*reach + vec3(1.,.49,.12)*strata.y;
         float shaft=smoothstep(.66,1.98,pool)*sky*(1.-cut);
         stone+=${dusk ? 'vec3(.054,.225,.34)' : 'vec3(.39,.35,.188)'}*shaft;
+        float ds=distance(p,sell),df=distance(p,forge);
+        stone*=.56+.44*smoothstep(.85,2.25,min(ds,df));
+        stone+=vec3(1.,.39,.044)*(.39+.025*sin(time*9.))*(1.-smoothstep(.55,2.9,df));
         pigment=air(stone,d);
         contrast=(1.-smoothstep(5.,22.,d))*(.72+rise*.17);
         gl_Position=projectionMatrix*eye;
@@ -171,15 +399,16 @@ window.Grotto = (() => {
     });
   }
   // Per-vertex stepped diffuse light. Bright petals and crystal facets carry their own colour.
-  function paint(hand = false) {
+  function paint(crystal = null) {
+    const hand = crystal !== null;
     return new T.ShaderMaterial({
-      uniforms: { ...uniforms, heat: { value: new T.Color(0) }, brush },
+      uniforms: { ...uniforms, brush, ...(hand ? { crystal } : {}) },
       side: T.DoubleSide,
       vertexColors: true,
       vertexShader:
         aerial +
         `
-     uniform vec3 heat;
+     uniform vec3 crystal;
      varying vec3 dye;
      varying vec2 grain;
      void main(){
@@ -192,7 +421,7 @@ window.Grotto = (() => {
        n=normalize(${hand ? 'normalMatrix*n' : 'n'});
        float f=dot(n,vec3(-.4,.74,.54));
        float key=.64+.18*smoothstep(-.38,-.12,f)+.26*smoothstep(.29,.58,f);
-       vec3 tone=color*key+vec3(.024,.037,.072)*(1.-key);
+       vec3 tone=color.rgb*key+vec3(.024,.037,.072)*(1.-key);
        #ifdef USE_INSTANCING
          // Palette is darkest at the plant root. Motifs share the rock lighting field.
          float sunlight=sin(p.x*.75+p.z*.52)+cos(p.z*.94-p.x*.29+p.y*.75);
@@ -201,8 +430,10 @@ window.Grotto = (() => {
          tone*=mix(vec3(.52,.56,.68),vec3(1.05,.99,.89),lift)*(.88+.14*sunlight+.12*tint);
          tone+=vec3(.035,.052,.065)*lift;
        #endif
-       if(max(max(color.r,color.g),color.b)>.96)tone=color;
-       dye=air(tone+heat,length(eye.xyz));
+       if(max(max(color.r,color.g),color.b)>.96)tone=color.rgb;
+       // White paint on grip modules marks the enamel and gem facets.
+       ${hand ? 'if(min(min(color.r,color.g),color.b)>.99) tone=crystal*(.8+.5*key);' : ''}
+       dye=air(tone,length(eye.xyz));
        grain=vec2(position.x+.32*position.z,position.y+.51*position.z);
        gl_Position=projectionMatrix*eye;
      }`,
@@ -284,6 +515,33 @@ window.Grotto = (() => {
         [174, -94, -70],
         [182, -104, -100],
       ];
+  // Project the player's two cut arcs onto the equipped head. Keep both tips
+  // and the socket fixed. The server retains only the notch after a reload.
+  function finishedSections(trace, notch) {
+    if (!trace && !notch) return target;
+    const sections = [];
+    const sample = (arc, t) => {
+      if (!arc) return 0;
+      const i = t * (arc.length - 1);
+      return T.MathUtils.clamp(T.MathUtils.lerp(arc[Math.floor(i)], arc[Math.ceil(i)], i % 1), -0.068, 0.054);
+    };
+    for (let i = 0; i < target.length - 1; i++) {
+      const start = target[i],
+        end = target[i + 1];
+      for (let j = 0; j < 4; j++) {
+        const [x, y, top] = start.map((value, k) => T.MathUtils.lerp(value, end[k], j / 4));
+        const t = (i + j / 4) / (target.length - 1);
+        const taper = Math.min(1, Math.abs(x) / 52, t * 10, (1 - t) * 10);
+        const scale = taper * Math.min(225, (top - y) * 5);
+        const chip = !trace && notch ? 12 * Math.max(0, 1 - Math.abs(x + 155) / 32) : 0;
+        const back = top + scale * sample(trace?.back, t);
+        const edge = y - scale * sample(trace?.edge, t) + chip;
+        sections.push([x, Math.min(edge, back - 3), back]);
+      }
+    }
+    sections.push(target[target.length - 1]);
+    return sections;
+  }
   function blade(sections = target, thickness = 24, angle = 32) {
     const p = [],
       colors = [],
@@ -292,19 +550,21 @@ window.Grotto = (() => {
       const run = angle ? Math.min((top - y) * 0.68, (h - 1) / Math.tan((angle * Math.PI) / 180)) : 0;
       const lip = angle ? 1 : h;
       p.push([
-        [x, y, -lip],
-        [x, y + run, -h],
-        [x, top, -h],
-        [x, top, h],
-        [x, y + run, h],
-        [x, y, lip],
+        [x, y, -lip, 0],
+        [x, y + run, -h, run / (top - y || 1)],
+        [x, top, -h, 1],
+        [x, top, h, 1],
+        [x, y + run, h, run / (top - y || 1)],
+        [x, y, lip, 0],
       ]);
     }
-    const pos = [];
+    const pos = [],
+      uv = [];
     function tri(a, b, c, hex) {
       const col = new T.Color(hex);
       for (const v of [a, b, c]) {
-        pos.push(...v);
+        pos.push(v[0], v[1], v[2]);
+        uv.push(v[0] * 0.001, v[3]);
         colors.push(col.r, col.g, col.b);
       }
     }
@@ -321,6 +581,7 @@ window.Grotto = (() => {
       for (let i = 1; i < 5; i++) tri(cap[0], cap[i], cap[i + 1], 0x788799);
     const geo = new T.BufferGeometry();
     geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     geo.scale(0.001, 0.001, 0.001);
     geo.computeVertexNormals();
@@ -346,28 +607,112 @@ window.Grotto = (() => {
     return geo;
   }
 
-  // Each module has one draw call. Sweep closed rings along a bent centreline
-  // for the fingers and the folded glove. All local coordinates are in metres.
-  function equip(group) {
-    const finish = paint(true),
-      steel = paint(true);
+  // The grip and sockets use metre-local coordinates throughout. Keep the first
+  // point of the cut at -X; game.js turns -X into the VR forward direction (-Z).
+  function forgedSteel() {
+    return new T.ShaderMaterial({
+      uniforms: {
+        ...uniforms,
+        brush,
+        heat: { value: new T.Color(0) },
+        crystal: { value: new T.Color() },
+        tier: { value: 0 },
+        detail: { value: 0 },
+      },
+      side: T.DoubleSide,
+      vertexColors: true,
+      vertexShader: `
+        varying vec2 bladeUV;
+        varying vec3 face;
+        void main(){
+          bladeUV=uv;
+          vec3 n=normalize(normalMatrix*normal);
+          face=vec3(dot(n,vec3(-.36,.57,.74)),n.x,step(.75,color.r));
+          gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+        }`,
+      fragmentShader: `
+        varying vec2 bladeUV;
+        varying vec3 face;
+        uniform sampler2D brush;
+        uniform vec3 crystal, heat;
+        uniform float tier, detail;
+        void main(){
+          float x=bladeUV.x, h=bladeUV.y;
+          float rough=texture2D(brush,vec2(x*2.8,h*.16)).r-.5;
+          float gloss=smoothstep(.48,.98,cos(x*42.-h*.9+face.y*1.6));
+          float polish=.75+.23*face.x+.23*gloss+.27*rough;
+          float saw=abs(fract(x*17.-.2*h)*2.-1.);
+          vec3 body=vec3(.29,.375,.47);
+          vec3 lip=vec3(.82,.91,.96);
+          float veins=0.;
+          if(tier>.5 && tier<1.5){
+            // Warm copper lamination under a blue-green oxide.
+            body=mix(vec3(.55,.225,.12),crystal*.82,smoothstep(.22,.52,h+.24*rough));
+            lip=vec3(1.,.75,.54);
+            veins=.6*smoothstep(.87,.99,cos(h*27.+x*80.+rough*2.));
+          } else if(tier>=1.5 && tier<2.5){
+            // Bands of cleaved green crystal and warm gold near the cutting edge.
+            body=mix(vec3(.05,.28,.21),crystal,.19+.5*saw);
+            lip=vec3(.83,.99,.55);
+            veins=smoothstep(.78,.99,1.-abs(saw-.94*h));
+          } else if(tier>=2.5 && tier<3.5){
+            // Irregular incandescent seams under cooled scale.
+            body=mix(vec3(.28,.095,.17),vec3(.93,.28,.05),1.-h);
+            lip=vec3(1.,.68,.23);
+            veins=1.-smoothstep(.02,.19,abs(saw*.55+.19+rough*.38-h));
+          } else if(tier>=3.5){
+            // Opal flashes follow the facets when the wrist turns.
+            float band=x*36.+h*2.+face.y;
+            body=vec3(.57,.46,.79)+.32*cos(band+vec3(0.,2.,4.));
+            lip=mix(vec3(.65,1.,1.),vec3(1.,.72,.95),.5+.5*cos(band));
+            veins=.8*smoothstep(.93,.99,cos(band*3.+rough));
+          }
+          vec3 steel=mix(body,lip,face.z)*polish;
+          steel+=gloss*vec3(.17,.18,.19);
+          steel+=crystal*(.14*detail+.83*veins*(1.-face.z));
+          steel=mix(steel,heat*(1.18-h*.46)*(.78+.26*polish),smoothstep(.0,.42,heat.r));
+          gl_FragColor=vec4(steel,1.);
+        }`,
+    });
+  }
+
+  // The three interchangeable components and ornament set are authored in Blender.
+  // Render matching procedural geometry immediately so the VR grip and tip are
+  // always measured synchronously, even on a slow connection. Keep existing
+  // sockets/visibility when replacing a component; use the cached mesh only once.
+  function fitModules(haft, clamp, bezel, trims) {
+    function fit(kind, parts) {
+      loadTownAsset('pick/' + kind + (dusk ? '-dusk' : '-moss'), (scene) => {
+        for (const part of parts) {
+          const source = scene.getObjectByName(part.name);
+          if (!source?.isMesh) continue;
+          part.geometry.dispose();
+          // The download holds welded vertices. Expand only these small
+          // modules to restore faceted normals without sending them over HTTP.
+          part.geometry = source.geometry.toNonIndexed();
+          part.geometry.computeVertexNormals();
+        }
+      });
+    }
+    fit('ash', [haft]);
+    fit('binding', [clamp]);
+    fit('bezel', [bezel]);
+    let requested = false;
+    return () => {
+      if (requested) return;
+      requested = true;
+      fit('ornaments', trims);
+    };
+  }
+
+  function equip(group, { tier = 0, q = 0 } = {}) {
+    const steel = forgedSteel(),
+      finish = paint(steel.uniforms.crystal);
     const alloy = dusk ? 0xf0bd71 : 0xd99851,
       dye = dusk ? 0x274769 : 0x743523;
     const hide = dusk ? 0x4c3540 : 0x753d29,
       suede = dusk ? 0x765355 : 0x995535;
     const braid = dusk ? 0x7fbfc1 : 0xe8b379;
-    // A painted reflection follows each bevel as the pick swings.
-    steel.fragmentShader = `
-    varying vec3 dye;
-    varying vec2 grain;
-    uniform sampler2D brush;
-    void main(){
-      float x=grain.x-.48*grain.y;
-      float glint=smoothstep(.82,.995,cos(47.*x));
-      float scratch=texture2D(brush,grain*vec2(3.,16.)).r;
-      vec3 base=dye*(.89+.24*scratch)+glint*vec3(.13,.16,.18);
-      gl_FragColor=vec4(base,1.);
-    }`;
     function part(parent, name, draw) {
       const kit = shapes(),
         { rod, tri } = kit;
@@ -465,10 +810,12 @@ window.Grotto = (() => {
     });
     const seat = socket(clamp, 'socket_gem', 0, 0, 0.032);
     const facets = dusk ? 4 : 8;
-    part(seat, 'bezel', (rod) => {
+    const bezel = part(seat, 'bezel', (rod) => {
       rod([0, 0, 0], [0, 0, 0.006], 0.041, 0.038, dark, facets);
       rod([0, 0, 0.006], [0, 0, 0.011], 0.036, 0.032, alloy, facets);
       rod([0, 0, 0.011], [0, 0, 0.015], 0.029, 0.027, dark, facets);
+      rod([0, 0, 0.015], [0, 0, 0.016], 0.019, 0.012, 0xffffff, facets);
+      rod([0, 0, 0.016], [0, 0, 0.018], 0.011, 0.009, alloy, 6);
     });
     const trim = (q, parent, draw) => part(socket(parent, 'socket_ornament_' + q), 'tier' + q, draw);
     const tiers = [
@@ -479,10 +826,10 @@ window.Grotto = (() => {
             tri([x, -0.006, 0.028], [x + s * 0.005, 0.005, 0.028], [x, 0.009, 0.028], gold);
           }
       }),
-      trim(3, clamp, (rod) => rod([0, -0.063, 0], [0, -0.058, 0], 0.029, 0.029, palette[1], 9)),
-      trim(4, seat, (rod) => {
-        rod([0, 0, 0.015], [0, 0, 0.022], 0.022, 0.015, palette[1], facets);
-        rod([0, 0, 0.022], [0, 0, 0.025], 0.014, 0.01, dusk ? 0xc46f33 : 0x21888a, facets);
+      trim(3, clamp, (rod) => rod([0, -0.063, 0], [0, -0.058, 0], 0.029, 0.029, 0xffffff, 9)),
+      trim(4, bezel, (rod) => {
+        rod([0, 0, 0.015], [0, 0, 0.022], 0.022, 0.015, 0xffffff, facets);
+        rod([0, 0, 0.022], [0, 0, 0.025], 0.014, 0.01, 0xffffff, facets);
         rod([-0.003, 0.003, 0.025], [-0.003, 0.003, 0.027], 0.006, 0.004, 0xfff8c5, 4);
       }),
       trim(5, clamp, (rod, tri) => {
@@ -500,7 +847,8 @@ window.Grotto = (() => {
         }
       }),
     ];
-    const edge = new T.Mesh(inlay(), new T.MeshBasicMaterial({ color: palette[1], side: T.DoubleSide }));
+    const fitOrnaments = fitModules(haft, clamp, bezel, tiers);
+    const edge = new T.Mesh(inlay(), new T.MeshBasicMaterial({ side: T.DoubleSide }));
     head.add(edge);
     part(group, 'leather', (rod, tri, sleeve) => {
       const wrist = [0.062, -0.054, 0.066],
@@ -580,10 +928,27 @@ window.Grotto = (() => {
       }
     });
     const heat = [0, 0x6b0f05, 0xe65c08, 0xffdf35].map((x) => new T.Color(x));
+    function update({ tier: rank = tier, q: plus = q }) {
+      tier = T.MathUtils.clamp(rank | 0, 0, 4);
+      q = T.MathUtils.clamp(plus | 0, 0, 4);
+      const u = steel.uniforms;
+      u.tier.value = tier;
+      u.detail.value = q / 4;
+      u.crystal.value.setHex(tierColors[tier]);
+      edge.material.color.copy(u.crystal.value).multiplyScalar(1.2);
+      if (q) fitOrnaments();
+      tiers.forEach((m, i) => (m.visible = q > i));
+      edge.visible = q >= 2;
+    }
+    update({ tier, q });
     return {
-      quality(q) {
-        tiers.forEach((m, i) => (m.visible = q >= i + 2));
-        edge.visible = q >= 3;
+      update,
+      // Legacy preview controls count from 1, server refinements from +0.
+      quality(level) {
+        update({ q: level - 1 });
+      },
+      finish(trace, notch) {
+        this.cut(finishedSections(trace, notch));
       },
       cut(...args) {
         head.geometry.dispose();
@@ -966,6 +1331,12 @@ window.Grotto = (() => {
       }
       function put([name, pos, n, size, yaw]) {
         const arch = name === 'arch';
+        // Keep cosmetic undergrowth out of the stalls and the approach to them.
+        if (!arch && typeof name === 'string' && name !== 'hint' && name !== 'vine') {
+          if (pos.distanceToSquared(stalls.sell.value) < 5.3 || pos.distanceToSquared(stalls.forge.value) < 5.3)
+            return;
+          if (name === 'grove' && Math.abs(pos.x) < 6 && pos.z > 3 && pos.z < 13) return;
+        }
         // No colliders on visual props. Always leave room to walk through a cluster.
         if (name === 'grove' && (p.x - pos.x) ** 2 + (p.z - pos.z) ** 2 < 2.7) return;
         if (p.distanceToSquared(pos) > (arch ? 625 : 256) || !visible(pos, arch ? 5 : 2)) return;
@@ -1137,5 +1508,5 @@ window.Grotto = (() => {
       },
     };
   }
-  return { dusk, palette, tint, rock, landscape, equip, blade, target, fog };
+  return { dusk, station, miner, palette, tierColors, ready, tint, rock, landscape, equip, blade, target, fog };
 })();

@@ -588,6 +588,7 @@
   const stats = () => (ME && ME.stats) || DEF_STATS;
   function setMe(me) {
     if (!me) return;
+    if (!ME && me.pick.notch) forge.finish(null, true);
     if (!ME || ME.pick.tier !== me.pick.tier || ME.pick.q !== me.pick.q) forge.update(me.pick);
     ME = me;
     for (let t = 1; t <= 4; t++) bag[t] = me.ore[t]; renderBag();
@@ -644,7 +645,7 @@
     else if (station.kind !== 'forge') toast('要站在鍛造坊旁邊', 0xffb347);
     else if (m.a === 'forgeStart') worldNet.send({t:'forge', a:'start', mat:m.mat});
     else if (m.a === 'forgeResume' && ME && ME.forge) openForge(ME.forge.step);
-    else if (m.a === 'quench' && fui.step === 'hammer') { fui.begin('quench', {tier:ME.forge.mat, q:ME.forge.q}); fq0 = aim.tq.clone(); tellPhone(); }
+    else if (m.a === 'quench' && fui.step === 'hammer') { fui.begin('quench', {tier:ME?.forge?.mat, q:ME?.forge?.q}); fq0 = aim.tq.clone(); tellPhone(); }
     else if (m.a === 'abort') { worldNet.send({t:'forge', a:'abort'}); }
   }
 
@@ -672,7 +673,7 @@
     else if (m.a === 'hammer') { fui.result(m);
       if (m.boom) { sfx('clank'); shake = 0.2; toast(`💥 爆炸了！退回碎片 ${m.frag}`, 0xff7a4a); setTimeout(closeForge, 1800); }
       else { sfx('ore'); toast(`+${m.q}・${m.attrName || ''} +1　下一錘爆炸機率 ${Math.round(m.next * 100)}%`, 0xffe7a8); } }
-    else if (m.a === 'quench') { closeForge(); sfx('ore'); toast(`新礦鎬：${m.pick.name}（力量 ${m.stats.power.toFixed(2)}）`, 0xffe7a8); bigText('完成！'); }
+    else if (m.a === 'quench') { forge.finish(fui.trace, m.pick.notch); closeForge(); sfx('ore'); toast(`新礦鎬：${m.pick.name}（力量 ${m.stats.power.toFixed(2)}）`, 0xffe7a8); bigText('完成！'); }
     else if (m.a === 'abort') { closeForge(); toast(`放棄鍛造，退回碎片 ${m.frag}`, 0xffb347); }
     tellPhone();
   }

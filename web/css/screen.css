@@ -199,6 +199,8 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
 @keyframes newsIn{0%{opacity:0;transform:translateX(-20px)}8%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
 #forgeCv{position:fixed;inset:0;width:100%;height:100%;z-index:18;display:none}
 #forgeCv.on{display:block}
+#forgeCv.on ~ #hud > :not(#toast){visibility:hidden}
+#forgeCv.on ~ #hud #toast{top:22%;z-index:19}
 
 /* 回村箭頭（藍） */
 #homeArrow{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .3s}

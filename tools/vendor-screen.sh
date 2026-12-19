@@ -10,6 +10,6 @@ mkdir -p web/vendor
 cp "$dir/three/build/three.min.js" web/vendor/three-r128.min.js
 lib="$dir/three/examples/js"
 npm exec --yes --package=terser@5.39.0 -- terser \
-  "$lib/objects/MarchingCubes.js" "$dir/qr/qrcode.js" \
+  "$lib/objects/MarchingCubes.js" "$lib/loaders/GLTFLoader.js" "$dir/qr/qrcode.js" \
   -o web/vendor/screen-addons.min.js
 sed '/three.js authors/a Copyright (c) 2009 Kazuhiko Arase (qrcode-generator 1.4.4)' "$dir/three/LICENSE" >web/vendor/LICENSE.txt
