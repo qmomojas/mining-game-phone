@@ -598,7 +598,7 @@
   function tellPhone() { net && padOn && net.send({t:'me', me:ME, rules:RULES, station:station.kind, forge:fui.step, region:REGION}); }
   function news(txt) { const d = document.createElement('div'); d.textContent = txt; $('news').appendChild(d); setTimeout(() => d.remove(), 6200); }
 
-  // ---- 站點：大廳裡的收購站和鍛造坊（暫用簡單模型，正式模型由 3D 美術做，見 docs/art-style/town-brief.md）----
+  // ---- 站點：大廳裡的收購站和鍛造坊----
   const STATIONS = [
     {kind:'sell', name:'收購站', x:-4, z:10.5, color:0xd9a441, tip:'在手機上選要賣的礦'},
     {kind:'forge', name:'鍛造坊', x:4, z:10.5, color:0xff7a3d, tip:'在手機上選鋼胚，開始鍛造'},
@@ -608,28 +608,16 @@
     const s = new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c), depthWrite:false})); s.scale.set(1.6, 0.4, 1); return s; }
   function buildStations() {
     for (const st of STATIONS) {
-      const y = groundAt(st.x, st.z), g = new T.Group(); g.position.set(st.x, y, st.z); st.y = y;
-      const wood = new T.MeshStandardMaterial({color:0x7a5235, roughness:0.9}), metal = new T.MeshStandardMaterial({color:0x5d646b, roughness:0.5, metalness:0.6});
-      if (st.kind === 'sell') {
-        const desk = new T.Mesh(new T.BoxGeometry(1.8, 0.9, 0.7), wood); desk.position.y = 0.45; g.add(desk);
-        const scale = new T.Mesh(new T.CylinderGeometry(0.22, 0.22, 0.04, 16), metal); scale.position.set(0.4, 0.95, 0); g.add(scale);
-        for (let i = 0; i < 4; i++) { const ore = new T.Mesh(new T.OctahedronGeometry(0.1), new T.MeshStandardMaterial({color:ORE[i + 1].hex, emissive:ORE[i + 1].hex, emissiveIntensity:0.6})); ore.position.set(-0.6 + i * 0.22, 0.98, 0.1); g.add(ore); }
-      } else {
-        const anvil = new T.Mesh(new T.BoxGeometry(0.8, 0.35, 0.36), metal); anvil.position.y = 0.75; g.add(anvil);
-        const foot = new T.Mesh(new T.BoxGeometry(0.4, 0.6, 0.3), metal); foot.position.y = 0.3; g.add(foot);
-        const fur = new T.Mesh(new T.CylinderGeometry(0.55, 0.7, 1.3, 12), new T.MeshStandardMaterial({color:0x4a3a32, roughness:1})); fur.position.set(-1.1, 0.65, -0.3); g.add(fur);
-        const fire = new T.Mesh(new T.SphereGeometry(0.28, 12, 8), new T.MeshBasicMaterial({color:0xff8a3d})); fire.position.set(-1.1, 1.05, 0.05); g.add(fire); st.fire = fire;
-        const light = new T.PointLight(0xff8a3d, 1.6, 7); light.position.set(-1.0, 1.4, 0.3); g.add(light); st.light = light;
-      }
-      const post = new T.Mesh(new T.CylinderGeometry(0.04, 0.04, 2.2, 6), wood); post.position.set(0.9, 1.1, -0.3); g.add(post);
-      const sign = label(st.name, '#' + st.color.toString(16).padStart(6, '0')); sign.position.set(0.9, 2.35, -0.3); g.add(sign);
+      const y = groundAt(st.x, st.z), g = Grotto.station(st.kind);
+      g.position.set(st.x, y, st.z); st.y = y;
+      g.rotation.y = Math.atan2(st.x, st.z - 6);   // 店面朝向出生點
       scene.add(g); st.g = g; st.beacon = beacon(st.x, y, st.z, st.color);
     }
   }
   const station = {kind:null};
   function stepStations(dt) {
     let near = null;
-    for (const st of STATIONS) { if (!st.g) continue; if (st.fire) { st.fire.scale.setScalar(1 + Math.sin(clock * 9) * 0.08); st.light.intensity = 1.4 + Math.sin(clock * 13) * 0.25; }
+    for (const st of STATIONS) { if (!st.g) continue;
       if (Math.hypot(P.pos.x - st.x, P.pos.z - st.z) < 2.6 && Math.abs(P.pos.y - st.y) < 2) near = st; }
     const kind = near ? near.kind : null;
     if (kind !== station.kind) { station.kind = kind; const el = $('station');
