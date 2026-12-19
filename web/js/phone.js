@@ -51,7 +51,7 @@
   $('aimMode').onclick = () => setAim(!gyroAim); setAim(gyroAim);
   function lookNow() {
     if (!orient.ok || yaw0 === null) return {y:dragYaw, p:dragPitch};
-    let dy = yaw0 - orient.a; dy = ((dy + 540) % 360) - 180;
+    let dy = orient.a - yaw0; dy = ((dy + 540) % 360) - 180;   // alpha 往左轉會變大；畫面也要往左轉
     return {y:dy * 0.9 + dragYaw, p:Math.max(-70, Math.min(70, (orient.b - pitch0) * 0.9 + dragPitch))};
   }
   let held = null;
