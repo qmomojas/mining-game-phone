@@ -22,26 +22,26 @@ function game(art) {
   return runtime;
 }
 
-// Seeded regression fixtures from main 42bdc0a. Exclude colours, normals and props.
+// Seeded regression fixtures from main 5f58208 (after the floor constraint). Exclude colours, normals and props.
 // Round proximity only: oreProx uses Math.hypot for the non-authoritative hint.
 const baseline = {
   10: [
     'fbef11b8cbac94cbb967ce909535919a6f927ef8c4a84b7a96d3f0979b97c119',
     [
-      [23, 0, 0, 0, 0, 0],
-      [17, 0, 2, 0, 0, 0],
-      [40, 0, 0, 0, 0, 0],
+      [9, 0, 0, 0, 0, 0],
+      [5, 0, 2, 0, 0, 0],
+      [28, 0, 0, 0, 0, 0],
     ],
-    '71b596acc5d7dd4a9c58005c2fe4fb833e7a653fd345368cc4865e455608457b',
+    'c7d4557232a3152921afdff32bb3e2a3ec6794e03acb3f5491739c7a91d688bd',
   ],
   424242: [
     '10712bb0cbb93aeb4b5e154d105632703e885f4d74ecd7e5e953f80a0887e964',
     [
-      [7, 0, 0, 0, 0, 0],
-      [6, 0, 0, 0, 0, 0],
-      [36, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0],
+      [24, 0, 0, 0, 0, 0],
     ],
-    '10126b88c090bf9c62bb9437af392adb4ced0d7a1e483603df00364fde9d5a50',
+    'c9811c53c8ebc7758190f13d52c52f67a32aa52f405c838af6edfe08899835d5',
   ],
 };
 function snapshot(world, centre) {
@@ -160,6 +160,61 @@ function checkKit({ THREE, Grotto }) {
   }
 }
 
+// Wrist and forward tip measured on 5f58208, before any asset requests.
+function checkGrip({ THREE, Grotto }, art) {
+  const body = new THREE.Group();
+  const pick = Grotto.equip(body, { tier: 4, q: 3 });
+  const head = body.getObjectByName('forged-steel');
+  const geometry = head.geometry;
+  const box = new THREE.Box3().setFromObject(body);
+  const grip = box.getCenter(new THREE.Vector3());
+  grip.y = box.min.y + (box.max.y - box.min.y) * 0.3;
+  const expected = art === 'moss' ? [0.020809, -0.1132, 0.167429] : [0.027309, -0.1132, 0.167429];
+  assert.ok(grip.distanceTo(new THREE.Vector3(...expected)) < 1e-6, 'unchanged wrist');
+  const turn = new THREE.Group();
+  turn.add(body);
+  body.position.copy(grip).negate();
+  turn.rotation.y = -Math.PI / 2;
+  const tip = new THREE.Vector3(0, 0, Infinity);
+  const v = new THREE.Vector3();
+  turn.updateMatrixWorld(true);
+  body.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    const position = mesh.geometry.attributes.position;
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld);
+      if (v.y > box.max.y - grip.y - 0.25 && v.z < tip.z) tip.copy(v);
+    }
+  });
+  const point = art === 'moss' ? [0.168429, 0.2582, -0.289809] : [0.168429, 0.2982, -0.283309];
+  assert.ok(tip.distanceTo(new THREE.Vector3(...point)) < 1e-6, 'forward tip in wrist coordinates');
+  for (let tier = 0; tier < 5; tier++)
+    for (const q of [0, 1, 2, 3, 4, 9]) {
+      pick.update({ tier, q });
+      assert.equal(head.geometry, geometry);
+      assert.equal(head.material.uniforms.tier.value, tier);
+      assert.equal(head.material.uniforms.detail.value, Math.min(q, 4) / 4);
+      for (let level = 2; level <= 5; level++)
+        assert.equal(body.getObjectByName('tier' + level).visible, level <= q + 1);
+    }
+
+  const detailed = { back: new Float32Array(41).fill(0.04), edge: new Float32Array(31).fill(-0.06) };
+  for (const trace of [detailed, null]) {
+    pick.finish(trace, true);
+    const position = head.geometry.attributes.position;
+    const first = new THREE.Vector3().fromBufferAttribute(position, 0).applyMatrix4(head.matrixWorld);
+    assert.ok(first.distanceTo(tip) < 1e-6, 'the actual cut must preserve the measured tip');
+    assert.ok(position.count > geometry.attributes.position.count);
+    let triangles = 0;
+    body.traverseVisible((m) => {
+      if (m.isMesh) triangles += (m.geometry.index ?? m.geometry.attributes.position).count / 3;
+    });
+    assert.ok(triangles < 8000);
+  }
+  pick.finish(null, false);
+  assert.deepEqual(head.geometry.attributes.position.array, geometry.attributes.position.array);
+}
+
 // Optional CPU-side budget guard. Real measurements come from tools/grotto-review.py.
 // Reserve all chips, spores and all visible equipped parts regardless of pose.
 function sweep({ THREE, MineWorld, Grotto }, art) {
@@ -216,6 +271,7 @@ for (const art of ['moss', 'dusk']) {
   const runtime = game(art);
   for (const seed of Object.keys(baseline)) checkWorld(runtime, Number(seed));
   checkKit(runtime);
+  checkGrip(runtime, art);
   if (process.argv.includes('--sweep')) sweep(runtime, art);
   console.log('PASS', art, 'terrain, ore, strikes, replay, visibility, quality and mesh budgets');
 }
