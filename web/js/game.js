@@ -41,11 +41,12 @@
   spores.frustumCulled = false; scene.add(spores);
 
   // ---- 玩家 ----
-  const P = {pos:new T.Vector3(0, 0.05, 6), vel:new T.Vector3(), yaw:Math.PI, pitch:-0.05, ground:false, move:0, strafe:0, keys:{}};
+  const P = {pos:new T.Vector3(0, 0.05, 6), vel:new T.Vector3(), yaw:Math.PI, pitch:-0.05, ground:false, move:0, strafe:0, turn:0, keys:{}};
   const EYE = 1.62, RAD = 0.32;
   const solidAt = (x, y, z) => W.sample(x, y, z) > 0.02;
   function bodyHit(x, y, z) { for (const h of [0.35, 0.95, 1.55]) for (const [dx, dz] of [[0,0],[RAD,0],[-RAD,0],[0,RAD],[0,-RAD]]) if (solidAt(x + dx, y + h, z + dz)) return true; return false; }
   function physics(dt) {
+    if (P.turn) { P.yaw -= P.turn * Math.abs(P.turn) * 2.2 * dt; lookBase.yaw = P.yaw; lookTarget = null; }   // 推越多轉越快
     const fwd = new T.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)), right = new T.Vector3(-fwd.z, 0, fwd.x);
     const k = P.keys, mv = new T.Vector3();
     mv.addScaledVector(fwd, (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + P.move).addScaledVector(right, (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0) + P.strafe);
@@ -156,7 +157,7 @@
     else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; } }
     else if (m.t === 'g') { const s = +m.s || 0.7; if (startSwing(m.type === 'jab' ? 'jab' : 'swing', m.dir === 'side' ? 'side' : 'down', Math.max(0, Math.min(1, s)))) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
-    else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.strafe = c(m.x); } else { P.move = c(m.f); P.strafe = 0; } }
+    else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.turn = c(m.x); P.strafe = 0; /* 搖桿左右＝轉向，不橫移 */ } else { P.move = c(m.f); P.strafe = 0; } }
     else if (m.t === 'turn' && isFinite(m.dx)) { lookTarget = null; P.yaw -= Math.max(-30, Math.min(30, m.dx)) * Math.PI / 180; P.pitch = 0; lookBase.yaw = P.yaw; }   // 只轉左右，不抬頭低頭
     else if (m.t === 'recenter') { lookTarget = null; P.pitch = 0; lookBase.yaw = P.yaw; lookBase.pitch = 0; toast('視角歸零', 0x3ef2d0); }
     else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }

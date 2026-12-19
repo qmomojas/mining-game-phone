@@ -80,7 +80,7 @@
   let flashT = null;
   function flash(big, small, ore) { const f = $('flash'); $('flashBig').textContent = big; $('flashSmall').textContent = small || ''; f.classList.add('pop'); f.classList.toggle('ore', !!ore); clearTimeout(flashT); flashT = setTimeout(() => f.classList.remove('pop'), 220); }
 
-  // ---- 圓形搖桿：上下＝前進後退、左右＝橫移；放開自動回中 ----
+  // ---- 圓形搖桿：上下＝前進後退、左右＝轉向；放開自動回中 ----
   (() => {
     const el = $('stick'), knob = $('knob'); let id = null, last = {x:0, y:0}, sentAt = 0;
     const send = (x, y, force) => { const now = performance.now(); if (!force && now - sentAt < 50) return; if (!force && Math.abs(x - last.x) < 0.04 && Math.abs(y - last.y) < 0.04) return; sentAt = now; last = {x, y}; net && net.send({t:'move', x:+x.toFixed(2), y:+y.toFixed(2)}); };
@@ -89,15 +89,6 @@
     el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); at(e); });
     el.addEventListener('pointermove', e => { if (e.pointerId === id) at(e); });
     const up = e => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; send(0, 0, true); };
-    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-  })();
-  // ---- 轉頭區：拖曳轉視角（送增量，螢幕端直接轉）----
-  (() => {
-    const el = $('look'); let id = null, px = 0, py = 0, acc = {dx:0, dy:0}, t = null;
-    const flush = () => { t = null; if (Math.abs(acc.dx) + Math.abs(acc.dy) < 0.05) return; net && net.send({t:'turn', dx:+acc.dx.toFixed(2), dy:+acc.dy.toFixed(2)}); acc = {dx:0, dy:0}; };
-    el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); px = e.clientX; py = e.clientY; el.classList.add('on'); });
-    el.addEventListener('pointermove', e => { if (e.pointerId !== id) return; acc.dx += (e.clientX - px) * 0.35;  px = e.clientX; py = e.clientY; if (!t) t = setTimeout(flush, 33); });
-    const up = e => { if (e.pointerId !== id) return; id = null; el.classList.remove('on'); flush(); };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   })();
   $('mode') && ($('mode').onclick = () => {});
