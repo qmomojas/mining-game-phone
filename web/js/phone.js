@@ -7,7 +7,7 @@
   $('code').value = (qs.get('room') || localStorage.getItem('room') || '').toUpperCase();
   let net = null, det = new Gesture.GestureDetector(), mode = 'mine';
   let screenOn = false, yaw0 = null, pitch0 = 0, lastLook = 0, freezeUntil = 0, dragYaw = 0, dragPitch = 0;
-  let orient = {a:0, b:0, g:0, ok:false}, rec = null, gyroAim = localStorage.getItem('gyroAim') === '1';
+  let orient = {a:0, b:0, g:0, ok:false}, rec = null;
   const ORE = {1:'銅頁石', 2:'翠晶', 3:'熔晶', 4:'虹晶'};
 
   $('go').onclick = async () => {
@@ -29,7 +29,7 @@
     net = Link.link(code, 'pad', onMsg, st => { if (st === 'replaced') setConn('被另一支手機取代了', 'bad'); else if (st !== 'open') setConn('重新連線中…', 'bad'); });
     window.addEventListener('devicemotion', onMotion);
     setTimeout(() => { if (!motionSeen) $('motionWarn').classList.remove('hidden'); }, 2500);   // 2.5 秒內完全沒收到感測：多半是權限沒開
-    window.addEventListener('deviceorientation', e => { if (e.alpha == null) return; orient = {a:e.alpha, b:e.beta, g:e.gamma, ok:true}; if (yaw0 === null) calibrate(); });
+    window.addEventListener('deviceorientation', e => { if (e.alpha == null) return; orient = {a:e.alpha, b:e.beta, g:e.gamma, ok:true}; qNow = quatOf(e.alpha, e.beta, e.gamma); if (!q0) calibrate(); sendLook(performance.now()); });
   };
 
   function setConn(t, cls) { $('conn').textContent = t; $('conn').className = 'chip ' + (cls || ''); }
@@ -44,19 +44,26 @@
     if (m.t === 'mode') { mode = m.mode; }
   }
 
-  // ---- 瞄準：手機方向（揮鎬的瞬間凍結，免得畫面亂甩）＋拖曳 ----
-  function calibrate() { yaw0 = orient.a; pitch0 = orient.b; dragYaw = 0; dragPitch = 0; }
-  // 歸零：手機現在的方向當正前方，螢幕視角拉回水平
-  $('zero').onclick = () => { calibrate(); held = null; net && net.send({t:'recenter'}); if (navigator.vibrate) navigator.vibrate(20); flash('已歸零', '畫面回到正前方、水平'); };
-  function setAim(on) { gyroAim = on; localStorage.setItem('gyroAim', on ? '1' : '0'); $('aimMode').textContent = '體感瞄準：' + (on ? '開' : '關'); $('aimMode').classList.toggle('on', on); if (on) { calibrate(); net && net.send({t:'recenter'}); } }
-  $('aimMode').onclick = () => setAim(!gyroAim); setAim(gyroAim);
-  function lookNow() {
-    if (!orient.ok || yaw0 === null) return {y:dragYaw, p:dragPitch};
-    let dy = orient.a - yaw0; dy = ((dy + 540) % 360) - 180;   // alpha 往左轉會變大；畫面也要往左轉
-    return {y:dy * 0.9 + dragYaw, p:Math.max(-70, Math.min(70, (orient.b - pitch0) * 0.9 + dragPitch))};
+  // ---- 手機姿態：瞄準和礦鎬都跟著手機轉（四元數，相對於「歸零」那一刻的方向）----
+  // deviceorientation 的 alpha/beta/gamma（Z-X'-Y'' 順序）→ 四元數。手機座標：x 右、y 往螢幕頂端、z 從螢幕朝外。
+  const D2R = Math.PI / 180;
+  function quatOf(a, b, g) {
+    const x = b * D2R / 2, y = g * D2R / 2, z = a * D2R / 2, cX = Math.cos(x), cY = Math.cos(y), cZ = Math.cos(z), sX = Math.sin(x), sY = Math.sin(y), sZ = Math.sin(z);
+    return [sX * cY * cZ - cX * sY * sZ, cX * sY * cZ + sX * cY * sZ, cX * cY * sZ + sX * sY * cZ, cX * cY * cZ - sX * sY * sZ];
   }
-  let held = null;
-  function sendLook(now) { if (!gyroAim || now - lastLook < 33 || now < freezeUntil) return; lastLook = now; const l = lookNow(); if (!held || l.y !== held.y || l.p !== held.p) { held = l; net && net.send({t:'look', y:+l.y.toFixed(1), p:+l.p.toFixed(1)}); } }
+  const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+  const qinv = q => [-q[0], -q[1], -q[2], q[3]];
+  let q0 = null, qNow = null, lastQ = null;
+  function calibrate() { if (qNow) q0 = qNow.slice(); }
+  // 歸零：手機現在的方向當正前方，螢幕視角拉回水平
+  $('zero').onclick = () => { calibrate(); lastQ = null; net && net.send({t:'recenter'}); if (navigator.vibrate) navigator.vibrate(20); flash('已歸零', '手機現在指的方向＝正前方'); };
+  function sendLook(now) {
+    if (!qNow || !q0 || now - lastLook < 33) return;
+    let r = qmul(qinv(q0), qNow); if (r[3] < 0) r = r.map(v => -v);
+    const frozen = now < freezeUntil ? 1 : 0;
+    if (lastQ && !frozen && Math.abs(r[0] - lastQ[0]) + Math.abs(r[1] - lastQ[1]) + Math.abs(r[2] - lastQ[2]) < 0.002) return;
+    lastLook = now; lastQ = r; net && net.send({t:'q', q:r.map(v => +v.toFixed(3)), f:frozen});
+  }
 
   // ---- 感測 → 手勢 ----
   let accMax = 0, gyroMax = 0, motionSeen = false;
@@ -102,5 +109,5 @@
   function stopRec() { const data = rec; rec = null; $('rec').textContent = '錄 5 秒動作傳到電腦'; for (let i = 0; i < data.length; i += 80) net && net.send({t:'rec', part:i / 80, last:i + 80 >= data.length, d:data.slice(i, i + 80)}); flash('已傳到電腦', `${data.length} 筆感測`); }
 
   // 測試用：讓自動測試直接灌感測資料
-  window.__phone = {feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }};
+  window.__phone = {orient:(a, b, g) => { orient = {a, b, g, ok:true}; qNow = quatOf(a, b, g); if (!q0) calibrate(); lastLook = 0; sendLook(performance.now()); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }};
 })();

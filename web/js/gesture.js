@@ -11,7 +11,7 @@
     jabGyroMax: 150,     // 鑿：角速度要低（直直戳出去，不是揮）
     window: 260,         // 判定窗（ms）：峰值要在這段時間內一起出現
     cooldown: 380,       // 兩次動作最短間隔（ms）
-    settle: 120,         // 峰值過後要回落多久才結算（ms）
+    settle: 80,          // 峰值過後要回落多久才結算（ms）；越短命中越即時
   };
   class GestureDetector {
     constructor(opt = {}) {

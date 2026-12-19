@@ -40,7 +40,7 @@
   const solidAt = (x, y, z) => W.sample(x, y, z) > 0.02;
   function bodyHit(x, y, z) { for (const h of [0.35, 0.95, 1.55]) for (const [dx, dz] of [[0,0],[RAD,0],[-RAD,0],[0,RAD],[0,-RAD]]) if (solidAt(x + dx, y + h, z + dz)) return true; return false; }
   function physics(dt) {
-    if (P.turn) { P.yaw -= P.turn * Math.abs(P.turn) * 2.2 * dt; lookBase.yaw = P.yaw; lookTarget = null; }   // 推越多轉越快
+    if (P.turn) { const d = P.turn * Math.abs(P.turn) * 2.2 * dt; P.yaw -= d; aim.base -= d; aim.yawT -= d; lookBase.yaw = P.yaw; lookTarget = null; }   // 推越多轉越快
     const fwd = new T.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)), right = new T.Vector3(-fwd.z, 0, fwd.x);
     const k = P.keys, mv = new T.Vector3();
     mv.addScaledVector(fwd, (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + P.move).addScaledVector(right, (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0) + P.strafe);
@@ -62,11 +62,30 @@
   }
 
   // ---- 弦月鎬：保留原握點動畫，縮短鏡頭空間距離以免穿牆 ----
-  const pick = new T.Group(), closeUp = new T.Group();
-  cam.add(closeUp); closeUp.scale.setScalar(.31); closeUp.add(pick);
-  const forge = Grotto.equip(pick);
+  const pick = new T.Group(), closeUp = new T.Group(), wrist = new T.Group(), body = new T.Group();
+  cam.add(closeUp); closeUp.scale.setScalar(.31); closeUp.add(pick); pick.add(wrist); wrist.add(body);
+  const forge = Grotto.equip(body);
+  // 以握把為轉軸：握點大約在鎬柄下方三成的位置（模型沿 y 軸立著）
+  { const bb = new T.Box3().setFromObject(body), c = bb.getCenter(new T.Vector3()), gy = bb.min.y + (bb.max.y - bb.min.y) * 0.3; body.position.set(-c.x, -gy, -c.z); wrist.position.set(c.x, gy, c.z); }
   const REST = {x:.32, y:-.19, z:-.453, rx:-.32, ry:-.09, rz:.29};
   let swing = null;    // {t, kind, dur, hitAt, done}
+  // 手機姿態（相對於「歸零」時的方向）：瞄準和礦鎬都跟著它
+  const aim = {q:new T.Quaternion(), tq:new T.Quaternion(), at:0, frozen:false, base:Math.PI, yawT:Math.PI, pitchT:0};
+  let recoil = 0;
+  const phoneLive = () => performance.now() - aim.at < 1500;
+  const DZ = 0.6;   // 手機左右偏 ±34° 內：畫面直接跟著轉；超過就持續往那邊轉（可以轉一整圈）
+  function stepAim(dt) {
+    if (!phoneLive()) return;
+    aim.q.slerp(aim.tq, 1 - Math.exp(-dt * 22));
+    if (!aim.frozen) {
+      const f = new T.Vector3(0, 0, -1).applyQuaternion(aim.q), yaw = Math.atan2(-f.x, -f.z), pitch = Math.asin(Math.max(-1, Math.min(1, f.y)));
+      const inside = Math.max(-DZ, Math.min(DZ, yaw)), over = yaw - inside;
+      aim.base += over * 2.2 * dt;
+      aim.yawT = aim.base + inside; aim.pitchT = Math.max(-1.1, Math.min(1.1, pitch));
+    }
+    const k = 1 - Math.exp(-dt * 14);
+    let dy = aim.yawT - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (aim.pitchT - P.pitch) * k;
+  }
   function animPick(dt, t) {
     let x = REST.x, y = REST.y + Math.sin(t * 2) * 0.008 + (P.move || P.strafe || anyKey() ? Math.sin(t * 9) * 0.015 : 0), z = REST.z, rx = REST.rx, rz = REST.rz;
     if (swing) { const u = (t - swing.t) / swing.dur;
@@ -79,6 +98,15 @@
     // Keep the longer crescent and wrist in frame. Swing timing and hit tests stay in world space.
     pick.position.set(x, REST.y + (y - REST.y) * .43, z);
     pick.rotation.set(REST.rx + (rx - REST.rx) * .36, REST.ry, rz);
+    // 手機當礦鎬：手腕的轉動＝手機轉動扣掉「鏡頭已經跟著轉的部分」，揮下去時鏡頭凍結，礦鎬就整個劈下去
+    if (phoneLive()) {
+      const camPart = new T.Quaternion().setFromEuler(new T.Euler(P.pitch, P.yaw - aim.base, 0, 'YXZ'));
+      const rel = camPart.invert().multiply(aim.q);
+      wrist.quaternion.copy(new T.Quaternion().slerp(rel, 0.92));
+      wrist.quaternion.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), recoil));   // 命中時往回彈
+      wrist.position.y += 0;   // 位置不動，只轉
+    } else wrist.quaternion.identity();
+    recoil *= Math.pow(0.0004, dt);
   }
   const smoothE = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
   const anyKey = () => P.keys.KeyW || P.keys.KeyA || P.keys.KeyS || P.keys.KeyD;
@@ -173,11 +201,17 @@
   function onMsg(m) {
     if (m.t === 'hello') setPad(!!m.peer);
     else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; } }
-    else if (m.t === 'g') { const s = +m.s || 0.7; if (startSwing(m.type === 'jab' ? 'jab' : 'swing', m.dir === 'side' ? 'side' : 'down', Math.max(0, Math.min(1, s)))) sfx('woosh'); }
+    else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
+      // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
+      if (phoneLive()) { recoil = -0.35 - s * 0.25; strike({kind, dir, s}); }
+      else if (startSwing(kind, dir, s)) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
     else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.turn = c(m.x); P.strafe = 0; /* 搖桿左右＝轉向，不橫移 */ } else { P.move = c(m.f); P.strafe = 0; } }
     else if (m.t === 'turn' && isFinite(m.dx)) { lookTarget = null; P.yaw -= Math.max(-30, Math.min(30, m.dx)) * Math.PI / 180; P.pitch = 0; lookBase.yaw = P.yaw; }   // 只轉左右，不抬頭低頭
-    else if (m.t === 'recenter') { lookTarget = null; P.pitch = 0; lookBase.yaw = P.yaw; lookBase.pitch = 0; toast('視角歸零', 0x3ef2d0); }
+    else if (m.t === 'recenter') { lookTarget = null; P.pitch = 0; lookBase.yaw = P.yaw; lookBase.pitch = 0; aim.base = aim.yawT = P.yaw; aim.pitchT = 0; aim.q.identity(); aim.tq.identity(); toast('視角歸零', 0x3ef2d0); }
+    else if (m.t === 'q' && Array.isArray(m.q) && m.q.length === 4 && m.q.every(Number.isFinite)) {
+      if (!phoneLive()) { aim.base = aim.yawT = P.yaw; aim.pitchT = P.pitch; }
+      aim.tq.set(m.q[0], m.q[1], m.q[2], m.q[3]).normalize(); aim.frozen = !!m.f; aim.at = performance.now(); lookTarget = null; }
     else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
   }
   function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
@@ -231,7 +265,7 @@
     const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
     if (!W) { renderer.render(scene, cam); if (fixedT === null) requestAnimationFrame(frame); return; }
     if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
-    physics(dt); W.stream(P.pos, 2);
+    stepAim(dt); physics(dt); W.stream(P.pos, 2);
     shake *= Math.pow(0.002, dt);
     eyeY = eyeY === null ? P.pos.y : eyeY + (P.pos.y - eyeY) * Math.min(1, dt * 14);
     cam.position.set(P.pos.x + (Math.random() - 0.5) * shake, eyeY + EYE + (Math.random() - 0.5) * shake, P.pos.z);
