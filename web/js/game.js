@@ -36,14 +36,14 @@
   spores.frustumCulled = false; scene.add(spores);
 
   // ---- 玩家 ----
-  const P = {pos:new T.Vector3(0, 0.05, 6), vel:new T.Vector3(), yaw:Math.PI, pitch:-0.05, ground:false, move:0, keys:{}};
+  const P = {pos:new T.Vector3(0, 0.05, 6), vel:new T.Vector3(), yaw:Math.PI, pitch:-0.05, ground:false, move:0, strafe:0, keys:{}};
   const EYE = 1.62, RAD = 0.32;
   const solidAt = (x, y, z) => W.sample(x, y, z) > 0.02;
   function bodyHit(x, y, z) { for (const h of [0.35, 0.95, 1.55]) for (const [dx, dz] of [[0,0],[RAD,0],[-RAD,0],[0,RAD],[0,-RAD]]) if (solidAt(x + dx, y + h, z + dz)) return true; return false; }
   function physics(dt) {
     const fwd = new T.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)), right = new T.Vector3(-fwd.z, 0, fwd.x);
     const k = P.keys, mv = new T.Vector3();
-    mv.addScaledVector(fwd, (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + P.move).addScaledVector(right, (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0));
+    mv.addScaledVector(fwd, (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + P.move).addScaledVector(right, (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0) + P.strafe);
     if (mv.lengthSq() > 1) mv.normalize();
     const sp = 4.2;
     for (const ax of ['x', 'z']) { const step = mv[ax] * sp * dt; if (!step) continue; const nx = P.pos.x + (ax === 'x' ? step : 0), nz = P.pos.z + (ax === 'z' ? step : 0);
@@ -71,7 +71,7 @@
   const REST = {x:0.42, y:-0.42, z:-0.75, rx:-0.2, ry:-0.35, rz:0.35};
   let swing = null;    // {t, kind, dur, hitAt, done}
   function animPick(dt, t) {
-    let x = REST.x, y = REST.y + Math.sin(t * 2) * 0.008 + (P.move || anyKey() ? Math.sin(t * 9) * 0.015 : 0), z = REST.z, rx = REST.rx, rz = REST.rz;
+    let x = REST.x, y = REST.y + Math.sin(t * 2) * 0.008 + (P.move || P.strafe || anyKey() ? Math.sin(t * 9) * 0.015 : 0), z = REST.z, rx = REST.rx, rz = REST.rz;
     if (swing) { const u = (t - swing.t) / swing.dur;
       if (u >= 1) swing = null;
       else if (swing.kind === 'jab') { const f = u < 0.35 ? u / 0.35 : 1 - (u - 0.35) / 0.65; z -= f * 0.45; y += f * 0.12; rx += f * 0.6; }
@@ -90,12 +90,15 @@
   let shake = 0, hinted = false;
   function aimDir() { return new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); }
   function strike(sw) {
-    const o = cam.getWorldPosition(new T.Vector3()), hit = W.raycast(o, aimDir(), 3.6);
-    if (!hit) { sfx('woosh'); return; }
+    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimDir(), 4.2), dir = aimDir();
+    // 自動對準：準星沒對到岩壁時，往附近小範圍找最近的岩面（手機揮鎬時很難精準瞄準）
+    if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0]]) {
+        e.set(P.pitch + dp, P.yaw + dy, 0); const d = new T.Vector3(0, 0, -1).applyEuler(e), h = W.raycast(o, d, 4.2); if (h && (!hit || h.t < hit.t)) { hit = h; dir = d; } } }
+    if (!hit) { sfx('woosh'); toast('揮空了：走近岩壁一點', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); return; }
     const s = Math.max(0.25, sw.s || 0.7);
     // 揮鎬：範圍大；橫揮：寬；鑿：範圍小但深、力道集中（適合挖礦藏）
     const R = sw.kind === 'jab' ? 0.75 : sw.dir === 'side' ? 1.35 : 1.15, pw = (sw.kind === 'jab' ? 1.5 : 1.05) * (0.6 + s * 0.6);
-    const c = hit.p.clone().addScaledVector(aimDir(), sw.kind === 'jab' ? 0.25 : 0.1);
+    const c = hit.p.clone().addScaledVector(dir, sw.kind === 'jab' ? 0.25 : 0.1);
     // 先取到小數第二位再挖：跟伺服器存下來、別人重播的數字一模一樣，大家的礦坑才不會有誤差
     const q2 = v => Math.round(v * 100) / 100; c.set(q2(c.x), q2(c.y), q2(c.z));
     const ry = sw.dir === 'side' ? 0.9 : 0.7, r = W.carve(c, q2(R), q2(pw), ry);
@@ -150,7 +153,9 @@
     else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; } }
     else if (m.t === 'g') { const s = +m.s || 0.7; if (startSwing(m.type === 'jab' ? 'jab' : 'swing', m.dir === 'side' ? 'side' : 'down', Math.max(0, Math.min(1, s)))) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y) && isFinite(m.p)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:Math.max(-1.2, Math.min(1.2, m.p * Math.PI / 180))};
-    else if (m.t === 'move') P.move = Math.max(-1, Math.min(1, +m.f || 0));
+    else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.strafe = c(m.x); } else { P.move = c(m.f); P.strafe = 0; } }
+    else if (m.t === 'turn' && isFinite(m.dx) && isFinite(m.dy)) { lookTarget = null; P.yaw -= Math.max(-30, Math.min(30, m.dx)) * Math.PI / 180; P.pitch = Math.max(-1.2, Math.min(1.2, P.pitch - Math.max(-30, Math.min(30, m.dy)) * Math.PI / 180)); lookBase.yaw = P.yaw; }
+    else if (m.t === 'recenter') { lookTarget = null; P.pitch = 0; lookBase.yaw = P.yaw; lookBase.pitch = 0; toast('視角歸零', 0x3ef2d0); }
     else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
   }
   function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
@@ -215,7 +220,7 @@
       sporeP[o] = x + Math.sin(clock * 0.3 + s) * 0.004; sporeP[o + 1] = y + 0.12 * dt; sporeP[o + 2] = z + Math.cos(clock * 0.27 + s) * 0.004; }
     sporeG.attributes.position.needsUpdate = true;
     // 準星：前方有沒有岩面可以挖
-    const h = W.raycast(cam.getWorldPosition(new T.Vector3()), aimDir(), 3.6); $('cross').className = h ? 'hot' : 'far';
+    const h = W.raycast(cam.getWorldPosition(new T.Vector3()), aimDir(), 4.2); $('cross').className = h ? 'hot' : 'far';
     $('depth').textContent = `深度 ${Math.max(0, -P.pos.y).toFixed(0)} m・離大廳 ${Math.hypot(P.pos.x, P.pos.z).toFixed(0)} m`;
     if (composer) composer.render(); else renderer.render(scene, cam);
     if (fixedT === null) requestAnimationFrame(frame);
