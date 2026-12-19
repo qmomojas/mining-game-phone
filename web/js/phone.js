@@ -54,14 +54,31 @@
   const qmul = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
   const qinv = q => [-q[0], -q[1], -q[2], q[3]];
   let q0 = null, qNow = null, lastQ = null;
-  function calibrate() { if (qNow) q0 = qNow.slice(); }
+  // 歸零：不管按下去時手機怎麼拿，都以「手機直立、螢幕對著自己、背面朝向現在面對的方向」當基準，
+  // 這樣直立拿著＝畫面水平，不會因為按開始時手機平放就一直看著天花板或地板。
+  const rot = (q, v) => { const [x, y, z, w] = q, ix = w * v[0] + y * v[2] - z * v[1], iy = w * v[1] + z * v[0] - x * v[2], iz = w * v[2] + x * v[1] - y * v[0], iw = -x * v[0] - y * v[1] - z * v[2];
+    return [ix * w + iw * -x + iy * -z - iz * -y, iy * w + iw * -y + iz * -x - ix * -z, iz * w + iw * -z + ix * -y - iy * -x]; };
+  function uprightAt(q) {
+    let f = rot(q, [0, 0, -1]); f = [f[0], f[1], 0];                       // 背面朝向（地面座標：x 東、y 北、z 上），取水平分量
+    if (Math.hypot(f[0], f[1]) < 0.5) { const t = rot(q, [0, 1, 0]); f = [t[0], t[1], 0]; }   // 手機平放：用頂端方向
+    const L = Math.hypot(f[0], f[1]) || 1; f = [f[0] / L, f[1] / L, 0];
+    const Y = [0, 0, 1], Z = [-f[0], -f[1], 0], X = [Y[1] * Z[2] - Y[2] * Z[1], Y[2] * Z[0] - Y[0] * Z[2], Y[0] * Z[1] - Y[1] * Z[0]];
+    const m00 = X[0], m01 = Y[0], m02 = Z[0], m10 = X[1], m11 = Y[1], m12 = Z[1], m20 = X[2], m21 = Y[2], m22 = Z[2], tr = m00 + m11 + m22;
+    let qx, qy, qz, qw;
+    if (tr > 0) { const S = Math.sqrt(tr + 1) * 2; qw = 0.25 * S; qx = (m21 - m12) / S; qy = (m02 - m20) / S; qz = (m10 - m01) / S; }
+    else if (m00 > m11 && m00 > m22) { const S = Math.sqrt(1 + m00 - m11 - m22) * 2; qw = (m21 - m12) / S; qx = 0.25 * S; qy = (m01 + m10) / S; qz = (m02 + m20) / S; }
+    else if (m11 > m22) { const S = Math.sqrt(1 + m11 - m00 - m22) * 2; qw = (m02 - m20) / S; qx = (m01 + m10) / S; qy = 0.25 * S; qz = (m12 + m21) / S; }
+    else { const S = Math.sqrt(1 + m22 - m00 - m11) * 2; qw = (m10 - m01) / S; qx = (m02 + m20) / S; qy = (m12 + m21) / S; qz = 0.25 * S; }
+    return [qx, qy, qz, qw];
+  }
+  function calibrate() { if (qNow) q0 = uprightAt(qNow); }
   // 歸零：手機現在的方向當正前方，螢幕視角拉回水平
   $('zero').onclick = () => { calibrate(); lastQ = null; net && net.send({t:'recenter'}); if (navigator.vibrate) navigator.vibrate(20); flash('已歸零', '手機現在指的方向＝正前方'); };
   function sendLook(now) {
     if (!qNow || !q0 || now - lastLook < 33) return;
     let r = qmul(qinv(q0), qNow); if (r[3] < 0) r = r.map(v => -v);
     const frozen = now < freezeUntil ? 1 : 0;
-    if (lastQ && !frozen && Math.abs(r[0] - lastQ[0]) + Math.abs(r[1] - lastQ[1]) + Math.abs(r[2] - lastQ[2]) < 0.002) return;
+    if (lastQ && !frozen && now - lastLook < 500 && Math.abs(r[0] - lastQ[0]) + Math.abs(r[1] - lastQ[1]) + Math.abs(r[2] - lastQ[2]) < 0.002) return;   // 沒動也每 0.5 秒送一次，螢幕才知道手機還在
     lastLook = now; lastQ = r; net && net.send({t:'q', q:r.map(v => +v.toFixed(3)), f:frozen});
   }
 
@@ -79,7 +96,8 @@
     const la = Math.abs(Math.hypot(s.ax, s.ay, s.az) - 9.81); accMax = Math.max(accMax * 0.96, la); gyroMax = Math.max(gyroMax * 0.96, gyro);
     $('mAcc').style.setProperty('--v', Math.min(100, accMax / 40 * 100) + '%'); $('vAcc').textContent = accMax.toFixed(0);
     $('mGyro').style.setProperty('--v', Math.min(100, gyroMax / 900 * 100) + '%'); $('vGyro').textContent = gyroMax.toFixed(0);
-    if (ev) {
+    if (ev && ev.type === 'weak') { flash('再用力一點', '像拿鎬一樣，從肩膀高度用力往下劈'); net && net.send({t:'weak'}); }
+    else if (ev) {
       net && net.send({t:'g', type:ev.type, dir:ev.dir, s:+ev.strength.toFixed(2)});
       flash(ev.type === 'jab' ? '鑿！' : ev.dir === 'side' ? '橫揮！' : '揮鎬！', `力道 ${Math.round(ev.strength * 100)}%`);
       $('last').textContent = `${ev.type}/${ev.dir}・加速度峰值 ${ev.peakAcc}・角速度峰值 ${ev.peakGyro}`;
@@ -109,5 +127,5 @@
   function stopRec() { const data = rec; rec = null; $('rec').textContent = '錄 5 秒動作傳到電腦'; for (let i = 0; i < data.length; i += 80) net && net.send({t:'rec', part:i / 80, last:i + 80 >= data.length, d:data.slice(i, i + 80)}); flash('已傳到電腦', `${data.length} 筆感測`); }
 
   // 測試用：讓自動測試直接灌感測資料
-  window.__phone = {orient:(a, b, g) => { orient = {a, b, g, ok:true}; qNow = quatOf(a, b, g); if (!q0) calibrate(); lastLook = 0; sendLook(performance.now()); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }};
+  window.__phone = {get q0() { return q0; }, rel:() => qNow && q0 ? qmul(qinv(q0), qNow) : null, orient:(a, b, g) => { orient = {a, b, g, ok:true}; qNow = quatOf(a, b, g); if (!q0) calibrate(); lastLook = 0; sendLook(performance.now()); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }};
 })();

@@ -52,7 +52,9 @@
       } else if (p.acc >= o.jabAcc && p.gyro < o.jabGyroMax) {
         ev = {type:'jab', dir:'forward', strength: Math.min(1, (p.acc - o.jabAcc) / 20 + 0.3)};
       }
-      if (ev) { ev.t = s.t; ev.peakAcc = +p.acc.toFixed(1); ev.peakGyro = Math.round(p.gyro); this.last = s.t; }
+      // 差一點：有揮的樣子但力道不夠，回報 weak，讓玩家知道要更用力（不會挖）
+      else if (p.gyro >= o.swingGyro * 0.6 && p.acc >= o.swingAcc * 0.65) ev = {type:'weak', dir:'down', strength:0};
+      if (ev) { ev.t = s.t; ev.peakAcc = +p.acc.toFixed(1); ev.peakGyro = Math.round(p.gyro); if (ev.type !== 'weak') this.last = s.t; }
       return ev;
     }
   }

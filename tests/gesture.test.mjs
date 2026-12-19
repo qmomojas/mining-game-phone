@@ -2,7 +2,7 @@
 import {createRequire} from 'module'; const require = createRequire(import.meta.url);
 const {GestureDetector, synth} = require('../web/js/gesture.js');
 let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
-const run = (samples) => { const d = new GestureDetector(), ev = []; for (const s of samples) { const e = d.push(s); if (e) ev.push(e); } return ev; };
+const run = (samples, keepWeak) => { const d = new GestureDetector(), ev = []; for (const s of samples) { const e = d.push(s); if (e && (keepWeak || e.type !== 'weak')) ev.push(e); } return ev; };
 let e = run(synth('swing-down')); ok(e.length === 1 && e[0].type === 'swing' && e[0].dir === 'down', 'swing down -> 1 swing/down ' + JSON.stringify(e));
 e = run(synth('swing-side')); ok(e.length === 1 && e[0].type === 'swing' && e[0].dir === 'side', 'swing side -> 1 swing/side ' + JSON.stringify(e));
 e = run(synth('jab')); ok(e.length === 1 && e[0].type === 'jab', 'jab -> 1 jab ' + JSON.stringify(e));
@@ -15,4 +15,7 @@ let seq = []; for (let i = 0; i < 3; i++) seq = seq.concat(synth('swing-down', i
 ok(run(seq).length === 3, 'three swings -> 3 events');
 // 30Hz 低取樣也要抓得到
 ok(run(synth('swing-down', 0, 30)).length === 1, 'swing at 30Hz sampling');
+// 力道不夠的揮：要回報 weak，提醒玩家
+const soft = run(synth('swing-down', 0, 60, 0.27), true); ok(soft.length === 1 && soft[0].type === 'weak', 'too-soft swing -> weak ' + JSON.stringify(soft.map(e => e.type)));
+ok(run(synth('wobble'), true).length === 0 && run(synth('walk'), true).length === 0, 'wobble/walk -> no weak either');
 process.exit(fail ? 1 : 0);

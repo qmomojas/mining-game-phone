@@ -76,6 +76,7 @@
   const DZ = 0.6;   // 手機左右偏 ±34° 內：畫面直接跟著轉；超過就持續往那邊轉（可以轉一整圈）
   function stepAim(dt) {
     if (!phoneLive()) return;
+    aim.frozen = performance.now() < (aim.holdUntil || 0);
     aim.q.slerp(aim.tq, 1 - Math.exp(-dt * 22));
     if (!aim.frozen) {
       const f = new T.Vector3(0, 0, -1).applyQuaternion(aim.q), yaw = Math.atan2(-f.x, -f.z), pitch = Math.asin(Math.max(-1, Math.min(1, f.y)));
@@ -117,14 +118,18 @@
   let shake = 0, hinted = false, eyeY = null;
   function aimDir() { return new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); }
   function strike(sw) {
-    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimDir(), 4.2), dir = aimDir();
+    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimDir(), 4.4), dir = aimDir();
+    // 吸附礦的閃光：準星附近（20° 內）、伸手可及（4.6 m）的閃光優先，手機揮鎬很難精準瞄準
+    { const fwd = aimDir(); let best = null;
+      for (const g of glints) { if (!g.visible) continue; const v = g.position.clone().sub(o), d = v.length(); if (d > 4.6) continue; const ang = v.normalize().angleTo(fwd); if (ang < 0.35 && (!best || ang < best.ang)) best = {ang, d, v}; }
+      if (best) { const h = W.raycast(o, best.v, best.d + 0.6); if (h) { hit = h; dir = best.v; } } }
     // 自動對準：準星沒對到岩壁時，往附近小範圍找最近的岩面（手機揮鎬時很難精準瞄準）
     if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0], [-0.7, 0], [0.7, 0]]) {
         e.set(P.pitch + dp, P.yaw + dy, 0); const d = new T.Vector3(0, 0, -1).applyEuler(e), h = W.raycast(o, d, 4.2); if (h && (!hit || h.t < hit.t)) { hit = h; dir = d; } } }
     if (!hit) { sfx('woosh'); toast('揮空了：走近岩壁一點', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); return; }
     const s = Math.max(0.25, sw.s || 0.7);
     // 揮鎬：範圍大；橫揮：寬；鑿：範圍小但深、力道集中（適合挖礦藏）
-    const R = sw.kind === 'jab' ? 0.75 : sw.dir === 'side' ? 1.35 : 1.15, pw = (sw.kind === 'jab' ? 1.5 : 1.05) * (0.6 + s * 0.6);
+    const R = sw.kind === 'jab' ? 0.85 : sw.dir === 'side' ? 1.35 : 1.2, pw = (sw.kind === 'jab' ? 3.0 : 2.4) * (0.7 + s * 0.5);   // 2026-12-19 調高：原本礦要敲 4–5 下
     const c = hit.p.clone().addScaledVector(dir, sw.kind === 'jab' ? 0.25 : 0.1);
     // 先取到小數第二位再挖：跟伺服器存下來、別人重播的數字一模一樣，大家的礦坑才不會有誤差
     const q2 = v => Math.round(v * 100) / 100; c.set(q2(c.x), q2(c.y), q2(c.z));
@@ -201,6 +206,7 @@
   function onMsg(m) {
     if (m.t === 'hello') setPad(!!m.peer);
     else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; } }
+    else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
     else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
       if (phoneLive()) { recoil = -0.35 - s * 0.25; strike({kind, dir, s}); }
@@ -211,7 +217,11 @@
     else if (m.t === 'recenter') { lookTarget = null; P.pitch = 0; lookBase.yaw = P.yaw; lookBase.pitch = 0; aim.base = aim.yawT = P.yaw; aim.pitchT = 0; aim.q.identity(); aim.tq.identity(); toast('視角歸零', 0x3ef2d0); }
     else if (m.t === 'q' && Array.isArray(m.q) && m.q.length === 4 && m.q.every(Number.isFinite)) {
       if (!phoneLive()) { aim.base = aim.yawT = P.yaw; aim.pitchT = P.pitch; }
-      aim.tq.set(m.q[0], m.q[1], m.q[2], m.q[3]).normalize(); aim.frozen = !!m.f; aim.at = performance.now(); lookTarget = null; }
+      const nq = new T.Quaternion(m.q[0], m.q[1], m.q[2], m.q[3]).normalize(), now = performance.now(), dtq = Math.max(0.016, (now - aim.at) / 1000);
+      const speed = 2 * Math.acos(Math.min(1, Math.abs(nq.dot(aim.tq)))) / dtq;   // 手機轉動角速度（rad/s）
+      if (m.f || speed > 1.6) aim.holdUntil = now + 320;                           // 揮鎬、收回這種快動作：視角不跟（礦鎬照樣跟）
+      aim.frozen = now < (aim.holdUntil || 0);
+      aim.tq.copy(nq); aim.at = now; lookTarget = null; }
     else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
   }
   function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
@@ -238,6 +248,7 @@
     for (const {b, d} of list) { if (n >= glints.length) break;
       const dir = new T.Vector3(b.x - o.x, b.y - o.y, b.z - o.z).normalize(), h = W.raycast(o, dir, Math.min(d + 1, 26));
       if (!h || d - h.t > b.rad + 2.4) continue;            // 礦離看得到的岩面太遠：還沒有閃光
+      if (h.p.y < P.pos.y - 0.9 || h.p.y > P.pos.y + 3.0) continue;   // 太高（洞頂）或太低：手搆不到，不要引導玩家過去
       const g = glints[n++]; g.position.copy(h.p).addScaledVector(dir, -0.12); g.visible = true; g.userData.t = b.t;
       if (!nearest || h.t < nearest.d) nearest = {p:g.position.clone(), d:h.t}; }
     for (let i = n; i < glints.length; i++) glints[i].visible = false;
