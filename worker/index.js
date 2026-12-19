@@ -35,6 +35,16 @@ export default {
           ws.close();
         } catch (e) { out[name] = 'error: ' + (e && e.stack || e); }
       }
+      // 玩家帳本：報到一次、賣一顆不存在的礦（應該回錯誤），確認玩家訊息在正式環境走得通
+      try {
+        const res = await env.WORLDS.get(env.WORLDS.idFromName('diag')).fetch(new Request(`${url.origin}/world?w=diag`, {headers:{Upgrade:'websocket'}}));
+        const ws = res.webSocket; ws.accept(); const got = [];
+        out.player = await new Promise(r => { const t = setTimeout(() => r(got.length ? got : 'timeout'), 4000);
+          ws.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.t === 'ready') { ws.send(JSON.stringify({t:'hello', pid:'diagdiagdiag01', name:'自我檢查'})); }
+            if (m.t === 'me') { got.push('me gold=' + m.me.gold + ' pick=' + m.me.pick.name); ws.send(JSON.stringify({t:'sell', ore:1, n:1})); }
+            if (m.t === 'sold') { got.push('sold: ' + (m.err || m.gold)); clearTimeout(t); r(got); } }); });
+        ws.close();
+      } catch (e) { out.player = 'error: ' + (e && e.stack || e); }
       return new Response(JSON.stringify(out, null, 2), {headers:{'content-type':'application/json'}});
     }
     // 手機掃碼的短網址：/p/ABCD → phone.html?room=ABCD
