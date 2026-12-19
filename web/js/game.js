@@ -3,41 +3,35 @@
   const T = THREE, $ = id => document.getElementById(id);
   // ---- 畫面 ----
   let renderer;
-  try { renderer = new T.WebGLRenderer({canvas:$('c'), antialias:true, powerPreference:'high-performance'}); }
+  try { renderer = new T.WebGLRenderer({canvas:$('c'), antialias:false, powerPreference:'high-performance'}); }
   catch (e) {   // 沒有 3D 加速（WebGL）就玩不了：講清楚，不要留一個空白畫面
     document.querySelector('#pair .card').innerHTML = '<div class="brand">脈衝鎬</div><p style="color:#e8f6ff;font-size:16px;line-height:1.7">這台電腦的瀏覽器沒有開啟 3D 加速（WebGL），遊戲畫面跑不起來。<br>請改用最新版的 Chrome、Edge 或 Safari，並在瀏覽器設定裡打開「使用硬體加速」。</p>';
     return;
   }
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25)); renderer.setSize(innerWidth, innerHeight);
-  renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.96;
-  const scene = new T.Scene(), FOG = new T.Color(0x344f71);
-  scene.background = FOG; scene.fog = new T.FogExp2(FOG, 0.042);
-  const cam = new T.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 160); scene.add(cam);
-  const sky = new T.HemisphereLight(0xbad5ff, 0x4c6588, 0.86); scene.add(sky);
-  const headlamp = new T.SpotLight(0xe6f2ff, 0.72, 26, 0.62, 0.6, 1.6); headlamp.position.set(0.25, 0.1, 0.1); cam.add(headlamp); cam.add(headlamp.target); headlamp.target.position.set(0, -0.2, -5);
-  const fill = new T.PointLight(0x94ceff, 0.25, 9, 2); fill.position.set(0, 0.3, -2.5); cam.add(fill);
-  const sun = new T.DirectionalLight(0xffebd6, 1.17);
-  sun.position.set(-6, 9, 4); scene.add(sun);
-  const night = new T.Color(0x0a1728), day = FOG.clone();
-  let composer = null, bloom = null;
-  if (T.EffectComposer && T.UnrealBloomPass) {
-    composer = new T.EffectComposer(renderer); composer.addPass(new T.RenderPass(scene, cam));
-    bloom = new T.UnrealBloomPass(new T.Vector2(innerWidth / 2, innerHeight / 2), 0.29, 0.38, 0.92); composer.addPass(bloom);
-    composer.addPass(new T.ShaderPass(T.GammaCorrectionShader));
+  // Keep the overlay at CSS resolution. Limit WebGL pixel cost on high-DPI and 4K displays.
+  const lite = new URLSearchParams(location.search).get('quality') === 'lite';
+  function sizeCanvas() {
+    const limit = lite ? 1280 * 720 : 1920 * 1080;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1, Math.sqrt(limit / (innerWidth * innerHeight))));
+    renderer.setSize(innerWidth, innerHeight);
   }
-  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); composer && composer.setSize(innerWidth, innerHeight); });
+  sizeCanvas();
+  const scene = new T.Scene();
+  scene.background = Grotto.fog;
+  const cam = new T.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 26); scene.add(cam);
+  addEventListener('resize', () => { sizeCanvas(); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); });
 
   // ---- 世界 ----
   // 世界要等伺服器給種子才建：同一個世界的所有人，礦脈分布一模一樣
   let W = null;
   // Display labels only. World IDs, hardness and inventory counts are unchanged.
-  const ORE = MineWorld.ORE.map((o,id)=>id===1?{...o,name:'銅頁石',hex:Frost.palette[id]}:o);
+  const ORE = MineWorld.ORE.map((o,id)=>id?{...o,name:id===1?'銅頁石':o.name,hex:Grotto.palette[id]}:o);
   // 漂浮孢子（跟著玩家，營造生物發光的空氣感）
-  const SPORES = 420, sporeG = new T.BufferGeometry(), sporeP = new Float32Array(SPORES * 3), sporeC = new Float32Array(SPORES * 3), sporeSeed = new Float32Array(SPORES);
-  for (let i = 0; i < SPORES; i++) { sporeSeed[i] = Math.random() * 100; const c = new T.Color([0xddedff, 0x8ab4ff, 0xdafaff][i % 3]); sporeC.set([c.r, c.g, c.b], i * 3); }
+  const SPORES = 60, sporeG = new T.BufferGeometry(), sporeP = new Float32Array(SPORES * 3), sporeC = new Float32Array(SPORES * 3), sporeSeed = new Float32Array(SPORES);
+  for (let i = 0; i < SPORES; i++) { sporeSeed[i] = Math.random() * 100; const c = new T.Color([0xffdb88, 0xfff4c5, 0x91f1db][i % 3]); sporeC.set([c.r, c.g, c.b], i * 3); }
   sporeG.setAttribute('position', new T.BufferAttribute(sporeP, 3)); sporeG.setAttribute('color', new T.BufferAttribute(sporeC, 3));
   const dot = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'), g = x.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,.5)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 32, 32); return new T.CanvasTexture(c); })();
-  const spores = new T.Points(sporeG, new T.PointsMaterial({size:0.032, map:dot, vertexColors:true, transparent:true, opacity:0.7, depthWrite:false, blending:T.AdditiveBlending}));
+  const spores = new T.Points(sporeG, new T.PointsMaterial({size:0.032, map:dot, vertexColors:true, transparent:true, opacity:0.53, depthWrite:false, blending:T.AdditiveBlending}));
   spores.frustumCulled = false; scene.add(spores);
 
   // ---- 玩家 ----
@@ -66,7 +60,7 @@
   // ---- 弦月鎬：保留原握點動畫，縮短鏡頭空間距離以免穿牆 ----
   const pick = new T.Group(), closeUp = new T.Group();
   cam.add(closeUp); closeUp.scale.setScalar(.31); closeUp.add(pick);
-  const forge = Frost.equip(pick);
+  const forge = Grotto.equip(pick);
   const REST = {x:.32, y:-.19, z:-.453, rx:-.32, ry:-.09, rz:.29};
   let swing = null;    // {t, kind, dur, hitAt, done}
   function animPick(dt, t) {
@@ -104,7 +98,7 @@
     const q2 = v => Math.round(v * 100) / 100; c.set(q2(c.x), q2(c.y), q2(c.z));
     const ry = sw.dir === 'side' ? 0.9 : 0.7, r = W.carve(c, q2(R), q2(pw), ry);
     if (r.solid) shareCarve(c, q2(R), q2(pw), ry, r.mined);
-    shake = 0.05 + s * 0.06; burst(hit.p, r);
+    shake = 0.023 + s * 0.03; burst(hit.p, r);
     let got = 0, gotT = 0;
     for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.floor(bagCells[t] / 2) - bag[t]; if (n > 0) { bag[t] += n; got += n; gotT = t; } }
     const [near, nt] = W.oreProx(hit.p.x, hit.p.y, hit.p.z);
@@ -113,19 +107,39 @@
     else { sfx('hit'); if (near < 2.5 && !hinted) { hinted = true; toast('碎石帶著光…附近有礦', ORE[nt].hex); } }
     net && net.send({t:'hit', ore:gotT, n:got, total:gotT ? bag[gotT] : 0, hard:!!r.hard && !r.solid, near:near < 2.5});
   }
-  // 碎石與火花（共用一個 InstancedMesh）
-  const BITS = 140, bitMesh = new T.InstancedMesh(new T.DodecahedronGeometry(0.05, 0), new T.MeshStandardMaterial({color:0xffffff, roughness:0.9}), BITS), bits = [];
-  bitMesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(BITS * 3), 3); bitMesh.frustumCulled = false; bitMesh.count = 0; scene.add(bitMesh);
-  function burst(p, r) { const t = r.mined.findIndex((v, i) => i && v);
-    const [distance, type] = W.oreProx(p.x,p.y,p.z);
-    const fraction = T.MathUtils.smoothstep(3.4-distance,0,3.2);
-    const col = Frost.tint(t>0?t:type).multiplyScalar(2+fraction*3), shale = new T.Color(0x30394a);
-    for (let i = 0; i < (t > 0 ? 26 : 14); i++) { if (bits.length >= BITS) bits.shift();
-      bits.push({p:p.clone(), v:new T.Vector3((Math.random() - 0.5) * 4, Math.random() * 3.5, (Math.random() - 0.5) * 4).addScaledVector(aimDir(), -1.5), life:0.7 + Math.random() * 0.6, s:0.6 + Math.random() * 1.2, c:t>0 || i<Math.floor(fraction*10) ? col : shale}); } }
-  const bm4 = new T.Matrix4(), bq = new T.Quaternion(), bs = new T.Vector3();
-  function stepBits(dt) { let n = 0; for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.life -= dt; if (b.life <= 0) { bits.splice(i, 1); continue; } b.v.y -= 12 * dt; b.p.addScaledVector(b.v, dt); if (W.sample(b.p.x, b.p.y, b.p.z) > 0) { b.v.multiplyScalar(-0.3); }
-    bm4.compose(b.p, bq, bs.setScalar(b.s * Math.min(1, b.life * 3))); bitMesh.setMatrixAt(n, bm4); bitMesh.setColorAt(n, b.c); n++; }
-    bitMesh.count = n; bitMesh.instanceMatrix.needsUpdate = true; bitMesh.instanceColor.needsUpdate = true; }
+  // Short strokes of hot sparks, a handful of falling chips and an ore flash.
+  const bits=[], bitMesh=new T.InstancedMesh(new T.OctahedronGeometry(1),new T.MeshBasicMaterial(),48);
+  bitMesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(48*3),3);
+  bitMesh.count=0;bitMesh.frustumCulled=false;scene.add(bitMesh);
+  function burst(p,r){
+    const ore=r.mined.findIndex((v,i)=>i&&v), dir=aimDir();
+    for(let i=0;i<(ore>0?21:14);i++){
+      const spark=i>=4,flash=ore>0&&i===4;
+      const v=new T.Vector3(Math.random()-.5,Math.random()-.27,Math.random()-.5)
+        .multiplyScalar(spark?8:4).addScaledVector(dir,-1.9);
+      const life=flash?.12:spark?.14+Math.random()*.15:.53;
+      const color=flash?0xfff8d2:spark?(i%2?0xffaf35:0xffdf74):0x574838;
+      bits.push({p:p.clone().addScaledVector(dir,-.05),v,spark,flash,life,color:new T.Color(color)});
+    }
+    if(bits.length>48)bits.splice(0,bits.length-48);
+  }
+  const shard=new T.Object3D(),axis=new T.Vector3(0,1,0),direction=new T.Vector3();
+  function stepBits(dt){
+    let n=0;
+    for(let i=bits.length-1;i>=0;i--){
+      const b=bits[i]; b.life-=dt;
+      if(b.life<=0){bits.splice(i,1);continue;}
+      b.v.y-=dt*10;b.p.addScaledVector(b.v,dt);
+      shard.position.copy(b.p);
+      shard.quaternion.setFromUnitVectors(axis,direction.copy(b.v).normalize());
+      if(b.flash)shard.scale.setScalar(b.life*1.8);
+      else if(b.spark)shard.scale.set(.011,Math.min(.15,b.life),.011);
+      else shard.scale.set(.042,.064,.035);
+      shard.updateMatrix();bitMesh.setMatrixAt(n,shard.matrix);bitMesh.setColorAt(n++,b.color);
+    }
+    bitMesh.count=n;bitMesh.visible=n>0;
+    if(n)bitMesh.instanceMatrix.needsUpdate=bitMesh.instanceColor.needsUpdate=true;
+  }
 
   // ---- 音效（WebAudio 合成，不用音檔）----
   let ac = null; const audio = () => ac || (ac = new (window.AudioContext || window.webkitAudioContext)());
@@ -207,6 +221,7 @@
   renderWorld();
 
   // ---- 主迴圈 ----
+  const cross = $('cross'), depth = $('depth');
   let clock = 0, last = performance.now(), fixedT = null;
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
@@ -224,16 +239,16 @@
       sporeP[o] = x + Math.sin(clock * 0.3 + s) * 0.004; sporeP[o + 1] = y + 0.12 * dt; sporeP[o + 2] = z + Math.cos(clock * 0.27 + s) * 0.004; }
     sporeG.attributes.position.needsUpdate = true;
     // 準星：前方有沒有岩面可以挖
-    const h = W.raycast(cam.getWorldPosition(new T.Vector3()), aimDir(), 4.2); $('cross').className = h ? 'hot' : 'far';
-    $('depth').textContent = `深度 ${Math.max(0, -P.pos.y).toFixed(0)} m・離大廳 ${Math.hypot(P.pos.x, P.pos.z).toFixed(0)} m`;
-    const winter = 1 - T.MathUtils.smoothstep(Math.hypot(P.pos.x,P.pos.z)-2*P.pos.y,12,42);
-    sky.intensity = .2 + .45*winter; sun.intensity = .12 + .74*winter;
-    FOG.copy(night).lerp(day,winter); scene.fog.color.copy(FOG);
+    const h = W.raycast(cam.getWorldPosition(new T.Vector3()), aimDir(), 4.2);
+    const target = h ? 'hot' : 'far';
+    if (cross.className !== target) cross.className = target;
+    const label = `深度 ${Math.max(0, -P.pos.y).toFixed(0)} m・離大廳 ${Math.hypot(P.pos.x, P.pos.z).toFixed(0)} m`;
+    if (depth.textContent !== label) depth.textContent = label;
     renderer.info.reset();
-    if (composer) composer.render(); else renderer.render(scene, cam);
+    renderer.render(scene, cam);
     if (fixedT === null) requestAnimationFrame(frame);
   }
-  // Include the scene and every fullscreen pass, not only the last blit.
+  // Count the whole scene once per frame.
   renderer.info.autoReset = false;
   async function benchmark(ms=10000) {
     await forge;
@@ -241,14 +256,20 @@
     while (!W) await tick();
     for (let i=0;i<4;i++) await tick();
     const start=await tick();
-    let frames=0, now=start, triangles=0, calls=0;
+    const intervals=[];
+    let frames=0, now=start, triangles=0, calls=0, peakTriangles=0, peakCalls=0;
     do {
-      now=await tick(); frames++;
-      triangles+=renderer.info.render.triangles; calls+=renderer.info.render.calls;
+      const prev=now;
+      now=await tick(); frames++; intervals.push(now-prev);
+      const r=renderer.info.render;
+      peakTriangles=Math.max(peakTriangles,r.triangles); peakCalls=Math.max(peakCalls,r.calls);
+      triangles+=r.triangles; calls+=r.calls;
     } while (now-start<ms);
+    intervals.sort((a,b)=>a-b);
     return {seed:WI.seed, width:renderer.domElement.width, height:renderer.domElement.height,
       frames, ms:Math.round(now-start), fps:+(1000*frames/(now-start)).toFixed(2),
-      triangles:Math.round(triangles/frames), calls:Math.round(calls/frames)};
+      p95ms:+intervals[Math.ceil(frames*.95)-1].toFixed(1), worstMs:+intervals[frames-1].toFixed(1),
+      peakTriangles, peakCalls, triangles:Math.round(triangles/frames), calls:Math.round(calls/frames)};
   }
   requestAnimationFrame(frame);
   // 測試用

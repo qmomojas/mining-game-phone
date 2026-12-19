@@ -1,7 +1,7 @@
 // 礦坑世界：一整片可以挖的岩層（3D 密度場 + marching cubes），區塊串流。
 // 地形：中央大廳 + 幾條往外、慢慢往下延伸的天然洞道，沿途有大洞窟；其餘都是實心岩石，玩家想挖哪就挖哪。
-// 生物發光：霜燈穗、岩壁蓮座、洞頂垂絲，挖開後才露出銅頁石。
-// 依賴：Frost、THREE（全域 T）、THREE.triTable（examples/js/objects/MarchingCubes.js）。
+// 生物發光：花叢、垂藤與零星金光，挖開後才露出礦脈。
+// 依賴：Grotto、THREE（全域 T）、THREE.triTable（examples/js/objects/MarchingCubes.js）。
 (function (root) {
   const T = root.THREE;
   // ---- 小工具：雜湊、2D/3D 雜訊 ----
@@ -115,7 +115,7 @@
       return [best, bt]; }
 
     // ---- 外觀 ----
-    const rockMat = Frost.rock(), decor = Frost.landscape(scene, worms, hash);
+    const rockMat = Grotto.rock(), decor = Grotto.landscape(scene, worms, hash, CW);
     // Batch changed chunks once, after camera and world matrices have been updated.
     scene.onBeforeRender = (_, __, camera) => decor.refresh(camera);
     const rebuildDeco = decor.commit;
@@ -152,14 +152,14 @@
         // Marching cubes normals point into solid rock. Reverse only the decoration normal.
         decor.decorate(D, cl, q, x, y, z, fn, m, f, hq, oreProx, lamps);
       }
-      // Interpolate the excavation boundary and exposed copper instead of colouring whole triangles.
-      for (let i = 0; i < fr.length; i++) cl[i * 3] = fr[i] ? (mats[i] === 1 ? 2 : 1) : 0;
+      // Interpolate the excavation boundary and exposed ore instead of colouring whole triangles.
+      for (let i = 0; i < fr.length; i++) cl[i * 3] = fr[i] ? (mats[i] ? 2 : 1) : 0;
       decor.contact(D, pos, cl);
       let me = meshes.get(key);
       if (!pos.length) { drop(key); meshes.set(key, null); return; }
       if (!me) { me = new T.Mesh(new T.BufferGeometry(), rockMat); me.receiveShadow = true; scene.add(me); meshes.set(key, me); list.push(me); }
       const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.BufferAttribute(nrm, 3)); g.setAttribute('strata', new T.BufferAttribute(cl, 3));
-      g.computeBoundingSphere(); me.geometry.dispose(); me.geometry = g; decor.set(key, D);
+      g.computeBoundingSphere(); me.geometry.dispose(); me.geometry = g; decor.set(key, D, me);
     }
     function drop(key) { const me = meshes.get(key); if (me) { scene.remove(me); me.geometry.dispose(); list.splice(list.indexOf(me), 1); } meshes.delete(key); decor.drop(key); }
 
