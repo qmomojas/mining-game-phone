@@ -75,11 +75,12 @@
   { const bb = new T.Box3().setFromObject(body), c = bb.getCenter(new T.Vector3()), gy = bb.min.y + (bb.max.y - bb.min.y) * 0.3; body.position.set(-c.x, -gy, -c.z); wrist.position.set(c.x, gy, c.z); }
   // VR 手感：鎬頭轉 90°，尖端朝前（往前劈時是尖端先碰到岩壁）；在最前面的尖端放一個標記，算碰撞用
   turn.rotation.y = -Math.PI / 2;
-  { pick.updateMatrixWorld(true); const inv = new T.Matrix4().copy(wrist.matrixWorld).invert(), v = new T.Vector3(), pts = [];
+  function findTip() { const r0 = turn.rotation.y; turn.rotation.y = -Math.PI / 2; pick.updateMatrixWorld(true); const inv = new T.Matrix4().copy(wrist.matrixWorld).invert(), v = new T.Vector3(), pts = [];
     body.traverse(o => { if (!o.isMesh) return; const pa = o.geometry.attributes.position; for (let i = 0; i < pa.count; i += 1) pts.push(v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld).applyMatrix4(inv).clone()); });
     const topY = Math.max(...pts.map(p => p.y)), head = pts.filter(p => p.y > topY - 0.25);   // 鎬頭：最上面那一段
     const tip = head.reduce((a, b) => (b.z < a.z ? b : a), head[0] || new T.Vector3(0, 0.3, -0.15));   // 最前面（-z）的尖端
-    tipMark.position.copy(tip); wrist.add(tipMark); }
+    tipMark.position.copy(tip); if (!tipMark.parent) wrist.add(tipMark); turn.rotation.y = r0; }
+  findTip();
   const REST_VR = {x:.2, y:-.17, z:-.453, rx:-.32, ry:-.09, rz:.18}, REST_KB = {x:.32, y:-.19, z:-.453, rx:-.32, ry:-.09, rz:.29};
   let REST = REST_VR;
   let swing = null;    // {t, kind, dur, hitAt, done}
@@ -587,7 +588,10 @@
   const DEF_STATS = {tier:0, power:1, sharp:0, luck:0, wide:0, need:[0, 0, 0, 2, 3]};
   const stats = () => (ME && ME.stats) || DEF_STATS;
   function setMe(me) {
-    if (!me) return; ME = me;
+    if (!me) return;
+    // 美術接口：鎬換等級時，有 Grotto.setPick(group, {tier, q}) 就換外觀，換完重算 VR 碰撞用的鎬尖
+    if (Grotto.setPick && (!ME || ME.pick.tier !== me.pick.tier || ME.pick.q !== me.pick.q)) { Grotto.setPick(body, {tier:me.pick.tier, q:me.pick.q || 0}); findTip(); }
+    ME = me;
     for (let t = 1; t <= 4; t++) bag[t] = me.ore[t]; renderBag();
     $('gold').textContent = me.gold; $('frag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pickName').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
     tellPhone();
@@ -607,7 +611,10 @@
     for (const st of STATIONS) {
       const y = groundAt(st.x, st.z), g = new T.Group(); g.position.set(st.x, y, st.z); st.y = y;
       const wood = new T.MeshStandardMaterial({color:0x7a5235, roughness:0.9}), metal = new T.MeshStandardMaterial({color:0x5d646b, roughness:0.5, metalness:0.6});
-      if (st.kind === 'sell') {
+      // 美術接口：3D 美術（Codex）在 grotto.js 提供 Grotto.station(kind) 就用正式模型（原點在地面，含招牌和火光），沒有才用下面的暫代模型
+      const art = Grotto.station ? Grotto.station(st.kind) : null;
+      if (art) { g.add(art); st.fire = art.getObjectByName('fire') || null; st.light = art.getObjectByName('fireLight') || null; }
+      else if (st.kind === 'sell') {
         const desk = new T.Mesh(new T.BoxGeometry(1.8, 0.9, 0.7), wood); desk.position.y = 0.45; g.add(desk);
         const scale = new T.Mesh(new T.CylinderGeometry(0.22, 0.22, 0.04, 16), metal); scale.position.set(0.4, 0.95, 0); g.add(scale);
         for (let i = 0; i < 4; i++) { const ore = new T.Mesh(new T.OctahedronGeometry(0.1), new T.MeshStandardMaterial({color:ORE[i + 1].hex, emissive:ORE[i + 1].hex, emissiveIntensity:0.6})); ore.position.set(-0.6 + i * 0.22, 0.98, 0.1); g.add(ore); }
@@ -618,15 +625,15 @@
         const fire = new T.Mesh(new T.SphereGeometry(0.28, 12, 8), new T.MeshBasicMaterial({color:0xff8a3d})); fire.position.set(-1.1, 1.05, 0.05); g.add(fire); st.fire = fire;
         const light = new T.PointLight(0xff8a3d, 1.6, 7); light.position.set(-1.0, 1.4, 0.3); g.add(light); st.light = light;
       }
-      const post = new T.Mesh(new T.CylinderGeometry(0.04, 0.04, 2.2, 6), wood); post.position.set(0.9, 1.1, -0.3); g.add(post);
-      const sign = label(st.name, '#' + st.color.toString(16).padStart(6, '0')); sign.position.set(0.9, 2.35, -0.3); g.add(sign);
+      if (!art) { const post = new T.Mesh(new T.CylinderGeometry(0.04, 0.04, 2.2, 6), wood); post.position.set(0.9, 1.1, -0.3); g.add(post);
+        const sign = label(st.name, '#' + st.color.toString(16).padStart(6, '0')); sign.position.set(0.9, 2.35, -0.3); g.add(sign); }
       scene.add(g); st.g = g; st.beacon = beacon(st.x, y, st.z, st.color);
     }
   }
   const station = {kind:null};
   function stepStations(dt) {
     let near = null;
-    for (const st of STATIONS) { if (!st.g) continue; if (st.fire) { st.fire.scale.setScalar(1 + Math.sin(clock * 9) * 0.08); st.light.intensity = 1.4 + Math.sin(clock * 13) * 0.25; }
+    for (const st of STATIONS) { if (!st.g) continue; if (st.fire) st.fire.scale.setScalar(1 + Math.sin(clock * 9) * 0.08); if (st.light) st.light.intensity = 1.4 + Math.sin(clock * 13) * 0.25;
       if (Math.hypot(P.pos.x - st.x, P.pos.z - st.z) < 2.6 && Math.abs(P.pos.y - st.y) < 2) near = st; }
     const kind = near ? near.kind : null;
     if (kind !== station.kind) { station.kind = kind; const el = $('station');
@@ -647,7 +654,7 @@
   }
 
   // ---- 鍛造：大螢幕疊層（web/js/forgeui.js），結果由伺服器擲骰 ----
-  const fui = ForgeUI.make($('forgeCv')); let fq0 = new T.Quaternion();
+  const fui = (window.ForgeScene || ForgeUI).make($('forgeCv'));   // 美術接口：web/js/forge3d.js 定義 ForgeScene（同樣的介面）就用 3D 鍛造畫面 let fq0 = new T.Quaternion();
   function openForge(step) { const f = ME && ME.forge; fui.begin(step, step === 'hammer' && f ? {q:f.q, fail:f.fail} : {}); fq0 = aim.tq.clone(); P.move = P.turn = 0; tellPhone(); }
   function closeForge() { fui.close(); tellPhone(); }
   function forgeRel() { const r = fq0.clone().invert().multiply(aim.tq), e = new T.Euler().setFromQuaternion(r, 'YXZ'); return {yaw:e.y, pitch:e.x, roll:e.z}; }
@@ -678,7 +685,10 @@
 
   // ---- 多人：別人的位置、名字、手上的鎬 ----
   const others = new Map(), TIER_COLOR = [0x9aa3ab, 0x3ee8ff, 0x5dff9a, 0xffa63e, 0xff4fd8];
-  function avatar(name, id) {
+  function avatar(name, id, tier = 0) {
+    // 美術接口：有 Grotto.miner(name, tier) 就用正式礦工（回傳 {group, arm, setTier?}；arm＝右手轉軸，揮鎬時繞 x 轉）
+    if (Grotto.miner) { const m = Grotto.miner(name, tier), tag = label(name, '#fff3cf'); tag.position.y = 2.1; tag.scale.set(1.2, 0.3, 1); m.group.add(tag); scene.add(m.group);
+      return {g:m.group, arm:m.arm, setTier:m.setTier, tag, at:new T.Vector3(), yaw:0, seen:0, sw:0, name}; }
     const g = new T.Group(); let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     const cloth = new T.MeshStandardMaterial({color:new T.Color().setHSL((h % 360) / 360, 0.45, 0.45), roughness:0.9}), skin = new T.MeshStandardMaterial({color:0xc58c62, roughness:0.8});
     const body = new T.Mesh(new T.CylinderGeometry(0.26, 0.3, 1.1, 10), cloth); body.position.y = 0.85; g.add(body);
@@ -691,8 +701,8 @@
   }
   function onPos(m) {
     if (m.id === PID) return; let o = others.get(m.id);
-    if (!o) { o = avatar(m.name, m.id); others.set(m.id, o); o.g.position.set(m.x, m.y, m.z); news(`👋 ${m.name} 進到礦坑了`); }
-    o.at.set(m.x, m.y, m.z); o.yaw = m.yaw; o.seen = performance.now(); if (m.sw) o.sw = 1; o.headM.material.color.setHex(TIER_COLOR[m.tier || 0]);
+    if (!o) { o = avatar(m.name, m.id, m.tier || 0); others.set(m.id, o); o.g.position.set(m.x, m.y, m.z); news(`👋 ${m.name} 進到礦坑了`); }
+    o.at.set(m.x, m.y, m.z); o.yaw = m.yaw; o.seen = performance.now(); if (m.sw) o.sw = 1; if ((m.tier || 0) !== o.tier) { o.tier = m.tier || 0; if (o.setTier) o.setTier(o.tier); else if (o.headM) o.headM.material.color.setHex(TIER_COLOR[o.tier]); }
   }
   function stepOthers(dt) {
     const now = performance.now();
