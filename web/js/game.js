@@ -19,8 +19,9 @@
   addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); composer && composer.setSize(innerWidth, innerHeight); });
 
   // ---- 世界 ----
-  const W = MineWorld.makeWorld(scene, {seed:1});
-  const ORE = W.ORE;
+  // 世界要等伺服器給種子才建：同一個世界的所有人，礦脈分布一模一樣
+  let W = null;
+  const ORE = MineWorld.ORE;
   // 漂浮孢子（跟著玩家，營造生物發光的空氣感）
   const SPORES = 420, sporeG = new T.BufferGeometry(), sporeP = new Float32Array(SPORES * 3), sporeC = new Float32Array(SPORES * 3), sporeSeed = new Float32Array(SPORES);
   for (let i = 0; i < SPORES; i++) { sporeSeed[i] = Math.random() * 100; const c = new T.Color([0x3ef2d0, 0x8ab4ff, 0xff4fd8][i % 3]); sporeC.set([c.r, c.g, c.b], i * 3); }
@@ -90,7 +91,10 @@
     // 揮鎬：範圍大；橫揮：寬；鑿：範圍小但深、力道集中（適合挖礦藏）
     const R = sw.kind === 'jab' ? 0.75 : sw.dir === 'side' ? 1.35 : 1.15, pw = (sw.kind === 'jab' ? 1.5 : 1.05) * (0.6 + s * 0.6);
     const c = hit.p.clone().addScaledVector(aimDir(), sw.kind === 'jab' ? 0.25 : 0.1);
-    const r = W.carve(c, R, pw, sw.dir === 'side' ? 0.9 : 0.7);
+    // 先取到小數第二位再挖：跟伺服器存下來、別人重播的數字一模一樣，大家的礦坑才不會有誤差
+    const q2 = v => Math.round(v * 100) / 100; c.set(q2(c.x), q2(c.y), q2(c.z));
+    const ry = sw.dir === 'side' ? 0.9 : 0.7, r = W.carve(c, q2(R), q2(pw), ry);
+    if (r.solid) shareCarve(c, q2(R), q2(pw), ry, r.mined);
     shake = 0.05 + s * 0.06; burst(hit.p, r);
     let got = 0, gotT = 0;
     for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.floor(bagCells[t] / 2) - bag[t]; if (n > 0) { bag[t] += n; got += n; gotT = t; } }
@@ -155,11 +159,44 @@
   addEventListener('mousedown', e => { if (document.pointerLockElement !== $('c')) return; if (startSwing(e.button === 2 ? 'jab' : 'swing', 'down', 0.75)) sfx('woosh'); });
   addEventListener('contextmenu', e => e.preventDefault());
 
+  // ---- 全服共用的世界：種子＋挖掘紀錄（見 docs/protocol.md「世界」）----
+  const WORLD_ID = ((new URLSearchParams(location.search).get('world')) || 'w1').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'w1';
+  const WI = {online:false, seed:0, n:0, mined:[0, 0, 0, 0, 0], players:0, applied:0}, pending = [];
+  function replayFlat(c, from = 0) { for (let i = from * 6; i + 5 < c.length; i += 6) W.replay(new T.Vector3(c[i], c[i + 1], c[i + 2]), c[i + 3], c[i + 4], c[i + 5]); }
+  function boot(seed) { W = MineWorld.makeWorld(scene, {seed}); for (const [c, from] of pending) replayFlat(c, from); pending.length = 0; W.stream(P.pos, 1e9); renderWorld(); }
+  function applyLog(c, firstIndex) {        // 只套用還沒套過的（重連時伺服器會整份重送）
+    const n = c.length / 6, skip = Math.max(0, WI.applied - firstIndex); if (skip >= n) return;
+    if (W) replayFlat(c, skip); else pending.push([c, skip]); WI.applied = firstIndex + n;
+  }
+  const worldNet = Link.world(WORLD_ID, m => {
+    if (m.t === 'world') {
+      const seed = m.seed >>> 0;
+      if (W && WI.online && seed !== WI.seed) { location.reload(); return; }   // 世界被換掉了
+      if (W && !WI.online) { location.reload(); return; }                        // 先前離線用了本機種子：改連正式世界
+      WI.online = true; WI.seed = seed; WI.n = m.n; WI.mined = m.mined || WI.mined;
+    }
+    else if (m.t === 'log' && Array.isArray(m.c)) applyLog(m.c, m.page * 1500);
+    else if (m.t === 'ready') { if (!W) boot(WI.seed); WI.applied = Math.max(WI.applied, m.n); renderWorld(); }
+    else if (m.t === 'carve' && Array.isArray(m.c) && W) { if (m.n > WI.applied) { replayFlat(m.c); WI.applied = m.n; } WI.n = m.n; WI.mined = m.mined || WI.mined; renderWorld(); }
+    else if (m.t === 'ack') { WI.n = m.n; WI.applied = Math.max(WI.applied, m.n); WI.mined = m.mined || WI.mined; renderWorld(); }
+    else if (m.t === 'players') { WI.players = m.n; renderWorld(); }
+  }, st => { if (st !== 'open') { WI.players = 0; renderWorld(); } });
+  // 連不到伺服器（例如只開靜態檔）：5 秒後用本機固定的種子單機玩，挖掘不會保存
+  setTimeout(() => { if (W) return; let s = +localStorage.getItem('offline-seed'); if (!s) { s = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) || 1; localStorage.setItem('offline-seed', s); } WI.seed = s; boot(s); }, 5000);
+  function shareCarve(c, R, pw, ry, mined) { if (WI.online) worldNet.send({t:'carve', x:c.x, y:c.y, z:c.z, R, pw, ry, mined}); }
+  function renderWorld() {
+    const el = $('world'); if (!el) return;
+    const total = WI.mined.slice(1).reduce((a, b) => a + b, 0);
+    el.textContent = WI.online ? `世界 ${WORLD_ID}・線上 ${WI.players} 台・全服 ${WI.n} 鎬・已挖出 ${Math.floor(total / 2)} 塊礦` : (W ? '單機（連不到世界伺服器，挖掘不會保存）' : '連線到世界…');
+    el.className = 'chip' + (WI.online ? ' ok' : '');
+  }
+  renderWorld();
+
   // ---- 主迴圈 ----
   let clock = 0, last = performance.now(), fixedT = null;
-  W.stream(P.pos, 1e9);
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
+    if (!W) { renderer.render(scene, cam); if (fixedT === null) requestAnimationFrame(frame); return; }
     if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
     physics(dt); W.stream(P.pos, 2);
     shake *= Math.pow(0.002, dt);
@@ -180,5 +217,5 @@
   }
   requestAnimationFrame(frame);
   // 測試用
-  window.__game = {P, W, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+  window.__game = {P, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();

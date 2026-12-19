@@ -2,6 +2,7 @@
 // 一個房間 = 一台電腦螢幕（screen）＋一支手機（pad）。手機送的動作轉給螢幕，螢幕送的震動提示轉給手機。
 // 協定見 docs/protocol.md；本機開發用 dev/server.mjs，行為一模一樣。
 
+import {PAGE, PER, WORLD_RADIUS, validWorldId, newMeta, cleanCarve, rateOk} from './worldlog.js';
 const CODE = /^[A-Z0-9]{4,8}$/;
 
 export default {
@@ -12,6 +13,13 @@ export default {
       if (!CODE.test(room) || !['screen', 'pad'].includes(role)) return new Response('bad room or role', {status:400});
       if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', {status:426});
       return env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(req);
+    }
+    // 世界：所有螢幕共用同一個世界（同一份礦脈分布和挖掘紀錄）
+    if (url.pathname === '/world') {
+      const w = url.searchParams.get('w') || 'w1';
+      if (!validWorldId(w)) return new Response('bad world', {status:400});
+      if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', {status:426});
+      return env.WORLDS.get(env.WORLDS.idFromName(w)).fetch(req);
     }
     // 手機掃碼的短網址：/p/ABCD → phone.html?room=ABCD
     const m = url.pathname.match(/^\/p\/([A-Za-z0-9]{4,8})\/?$/);
@@ -42,4 +50,52 @@ export class Room {
   webSocketClose(ws) { const role = this.state.getTags(ws)[0]; this.toAll(role === 'screen' ? 'pad' : 'screen', {t:'peer', role, on:false}); }
   webSocketError(ws) { this.webSocketClose(ws); }
   toAll(role, obj) { for (const o of this.state.getWebSockets(role)) { try { o.send(JSON.stringify(obj)); } catch (e) {} } }
+}
+
+// 世界：第一次有人連進來時隨機抽種子（礦脈分布就此固定），之後重連、重開機都不會重抽。
+// 挖掘紀錄只增不減：挖完的礦不會補回來。紀錄分頁存在 Durable Object 的 storage。
+export class World {
+  constructor(state) { this.state = state; this.meta = null; this.last = null; this.rates = new Map(); }
+  async load(id) {
+    if (this.meta) return;
+    this.meta = await this.state.storage.get('meta');
+    if (!this.meta) { this.meta = newMeta(id); await this.state.storage.put('meta', this.meta); }
+    const lp = Math.floor(this.meta.n / PAGE);
+    this.last = {i:lp, c:(await this.state.storage.get('p' + lp)) || []};
+  }
+  async fetch(req) {
+    const id = new URL(req.url).searchParams.get('w') || 'w1';
+    await this.load(id);
+    const [client, server] = Object.values(new WebSocketPair());
+    this.state.acceptWebSocket(server);
+    const m = this.meta;
+    server.send(JSON.stringify({t:'world', id:m.id, seed:m.seed, radius:WORLD_RADIUS, created:m.created, n:m.n, mined:m.mined}));
+    // 歷史紀錄一頁一頁送（每則 WebSocket 訊息有大小上限）
+    const pages = Math.ceil(m.n / PAGE);
+    for (let i = 0; i < pages; i++) { const c = i === this.last.i ? this.last.c : ((await this.state.storage.get('p' + i)) || []); server.send(JSON.stringify({t:'log', page:i, c})); }
+    server.send(JSON.stringify({t:'ready', n:m.n}));
+    this.players();
+    return new Response(null, {status:101, webSocket:client});
+  }
+  async webSocketMessage(ws, msg) {
+    if (typeof msg !== 'string' || msg.length > 2048) return;
+    let m; try { m = JSON.parse(msg); } catch (e) { return; }
+    if (m.t === 'ping') { ws.send('{"t":"pong"}'); return; }
+    if (m.t !== 'carve') return;
+    await this.load();
+    const key = ws; let st = this.rates.get(key); if (!st) this.rates.set(key, st = {});
+    if (!rateOk(st, Date.now())) return;
+    const v = cleanCarve(m); if (!v) return;
+    const M = this.meta;
+    if (this.last.c.length >= PAGE * PER) { this.last = {i:this.last.i + 1, c:[]}; }
+    this.last.c.push(...v.c); M.n++;
+    for (let i = 1; i <= 4; i++) M.mined[i] += v.mined[i];
+    await this.state.storage.put({['p' + this.last.i]:this.last.c, meta:M});
+    const out = JSON.stringify({t:'carve', c:v.c, n:M.n, mined:M.mined});
+    for (const o of this.state.getWebSockets()) if (o !== ws) { try { o.send(out); } catch (e) {} }
+    ws.send(JSON.stringify({t:'ack', n:M.n, mined:M.mined}));
+  }
+  webSocketClose(ws) { this.rates.delete(ws); this.players(); }
+  webSocketError(ws) { this.webSocketClose(ws); }
+  players() { const n = this.state.getWebSockets().length, out = JSON.stringify({t:'players', n}); for (const o of this.state.getWebSockets()) { try { o.send(out); } catch (e) {} } }
 }

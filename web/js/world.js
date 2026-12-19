@@ -5,14 +5,23 @@
 (function (root) {
   const T = root.THREE;
   // ---- 小工具：雜湊、2D/3D 雜訊 ----
-  const hash = (x, y) => { const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); };
-  const h3 = (x, y, z) => { const h = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return h - Math.floor(h); };
+  // 整數雜湊：每個瀏覽器、伺服器算出來都一模一樣（Math.sin 在不同 JS 引擎的尾數可能不同，會讓礦脈分布對不上）
+  let SEEDMIX = 0;
+  function ih(x, y, z) { let h = (Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1440662683) ^ SEEDMIX) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177); h = Math.imul(h ^ (h >>> 16), 2246822519); h ^= h >>> 15; return (h >>> 0) / 4294967296; }
+  const hash = (x, y) => ih(Math.floor(x * 64), Math.floor(y * 64), 7);
+  const h3 = (x, y, z) => ih(x, y, z);
   function noise3(x, y, z) {
     const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z), fx = x - ix, fy = y - iy, fz = z - iz;
     const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz), L = (a, b, t) => a + (b - a) * t;
     return L(L(L(h3(ix, iy, iz), h3(ix + 1, iy, iz), u), L(h3(ix, iy + 1, iz), h3(ix + 1, iy + 1, iz), u), v),
              L(L(h3(ix, iy, iz + 1), h3(ix + 1, iy, iz + 1), u), L(h3(ix, iy + 1, iz + 1), h3(ix + 1, iy + 1, iz + 1), u), v), w);
   }
+  // 只用加減乘除和 sqrt（IEEE 規定要精確捨入）寫的 sin/cos/長度：每個 JS 引擎結果都一樣，礦坑形狀才會全服一致
+  function dsin(x) { const TP = 6.283185307179586; x = x - Math.floor(x / TP + 0.5) * TP; const x2 = x * x;
+    return x * (1 - x2 / 6 * (1 - x2 / 20 * (1 - x2 / 42 * (1 - x2 / 72 * (1 - x2 / 110 * (1 - x2 / 156)))))); }
+  const dcos = x => dsin(x + 1.5707963267948966);
+  const len3 = (x, y, z) => Math.sqrt(x * x + y * y + z * z);
   const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const lin = hex => new T.Color(hex).convertSRGBToLinear();
 
@@ -23,8 +32,9 @@
     {name:'熔晶', hex:0xffa63e, hard:1.9},
     {name:'虹晶', hex:0xff4fd8, hard:2.6}];
 
+  // opt.seed：世界建立時伺服器隨機抽的種子（32 位元整數）。同一個種子 = 同一座礦：地形、礦脈分布完全一樣。
   function makeWorld(scene, opt = {}) {
-    const SEED = opt.seed || 1;
+    const SEED = (opt.seed >>> 0) || 1; SEEDMIX = Math.imul(SEED, 2654435761) | 0;
     const C = 0.6, CH = 12, NY = 48, PY = NY + 1, YB = -14.4, CW = CH * C, RMAX = opt.radius || 220;
     const KEY = (cx, cz) => (cx + 2048) * 4096 + (cz + 2048);
     // ---- 天然洞道：從大廳往外蜿蜒、慢慢往下；每隔一段鼓成一個大洞窟 ----
@@ -33,15 +43,15 @@
     { let s = SEED * 9301 + 49297; const r = () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296;
       const N = 6;
       for (let w = 0; w < N; w++) {
-        let a = (w / N) * Math.PI * 2 + (r() - 0.5) * 0.6, p = {x:Math.cos(a) * HALL.rx * 0.8, y:1.6, z:Math.sin(a) * HALL.rz * 0.8}, dy = -0.03 - r() * 0.05;
+        let a = (w / N) * Math.PI * 2 + (r() - 0.5) * 0.6, p = {x:dcos(a) * HALL.rx * 0.8, y:1.6, z:dsin(a) * HALL.rz * 0.8}, dy = -0.03 - r() * 0.05;
         const len = 120 + r() * 110, pts = [];
         for (let s2 = 0; s2 < len; s2++) {
           const big = s2 > 25 && (s2 % 47) > 38 ? 1 : 0;                 // 大洞窟段
-          const rad = 2.6 + Math.sin(s2 * 0.13 + w) * 0.5 + big * (3.5 + r() * 1.5);
+          const rad = 2.6 + dsin(s2 * 0.13 + w) * 0.5 + big * (3.5 + r() * 1.5);
           pts.push({x:p.x, y:p.y, z:p.z, r:rad, big});
           a += (noise3(s2 * 0.05, w * 3.1, SEED) - 0.5) * 0.22;
-          p.x += Math.cos(a); p.z += Math.sin(a); p.y = Math.max(-9, Math.min(4, p.y + dy + (noise3(s2 * 0.07, w, 5) - 0.5) * 0.08));
-          if (Math.hypot(p.x, p.z) > RMAX - 12) break;
+          p.x += dcos(a); p.z += dsin(a); p.y = Math.max(-9, Math.min(4, p.y + dy + (noise3(s2 * 0.07, w, 5) - 0.5) * 0.08));
+          if (len3(p.x, 0, p.z) > RMAX - 12) break;
         }
         worms.push(pts);
         for (const q of pts) { const m = q.r + 2; for (let cz = Math.floor((q.z - m) / CW); cz <= Math.floor((q.z + m) / CW); cz++) for (let cx = Math.floor((q.x - m) / CW); cx <= Math.floor((q.x + m) / CW); cx++) { const k = KEY(cx, cz); let l = wormIdx.get(k); if (!l) wormIdx.set(k, l = []); l.push(q); } }
@@ -51,10 +61,12 @@
     function blobsOf(cx, cz) {
       const k = KEY(cx, cz); let l = blobCache.get(k); if (l) return l; blobCache.set(k, l = []);
       let s = ((cx * 73856093) ^ (cz * 19349663) ^ (SEED * 83492791)) >>> 0 || 1; const r = () => (s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 4294967296;
-      const mx = (cx + 0.5) * CW, mz = (cz + 0.5) * CW, far = Math.min(1, Math.hypot(mx, mz) / RMAX);
+      const mx = (cx + 0.5) * CW, mz = (cz + 0.5) * CW, far = Math.min(1, Math.sqrt(mx * mx + mz * mz) / RMAX);
+      if (far > 1) return l;                                                    // 邊界外不放礦：礦坑是有限的
       const n = 2 + (r() < 0.5 ? 1 : 0) + (r() < far ? 1 : 0);
       for (let q = 0; q < n; q++) {
         const x = cx * CW + 0.8 + r() * (CW - 1.6), z = cz * CW + 0.8 + r() * (CW - 1.6), y = -12 + r() * 21, rad = 0.8 + r() * 0.9 + far * 0.5;
+        if (Math.sqrt(x * x + z * z) > RMAX - rad - 1) continue;                // 礦藏整團都要在邊界內
         const deep = smooth(6, -12, y), u = r();
         const t = u < 0.03 + deep * 0.08 + far * 0.08 ? 4 : u < 0.12 + deep * 0.15 + far * 0.1 ? 3 : u < 0.4 + deep * 0.1 ? 2 : 1;
         l.push({x, y, z, rad, t});
@@ -63,13 +75,13 @@
     }
     // ---- 密度：>0 是岩石 ----
     function baseD(x, y, z, j) {
-      if (j === 0 || j === NY || Math.hypot(x, z) > RMAX) return 9;            // 底岩、頂岩、世界邊緣：挖不動
+      if (j === 0 || j === NY || x * x + z * z > RMAX * RMAX) return 9;      // 底岩、頂岩、世界邊界：挖不動，礦坑不會往外無限延伸            // 底岩、頂岩、世界邊緣：挖不動
       const n = noise3(x * 0.18, y * 0.22, z * 0.18) - 0.5, n2 = noise3(x * 0.6 + 7, y * 0.6, z * 0.6) - 0.5;
       let v = 2.2;
-      const q = Math.hypot((x - HALL.x) / HALL.rx, (y - HALL.y) / HALL.ry, (z - HALL.z) / HALL.rz);
+      const q = len3((x - HALL.x) / HALL.rx, (y - HALL.y) / HALL.ry, (z - HALL.z) / HALL.rz);
       if (q < 1.6) v = Math.min(v, Math.max((q - 1) * 9 + n * 3 + n2, (0 - y) * 3 + n2 * 0.6));   // 大廳＋平的地板
       const l = wormIdx.get(KEY(Math.floor(x / CW), Math.floor(z / CW)));
-      if (l) for (const p of l) { const d = Math.hypot(x - p.x, (y - p.y) * 1.15, z - p.z) - p.r; if (d < 2) { const fy = p.y - p.r * (p.big ? 0.45 : 0.62);
+      if (l) for (const p of l) { const d = len3(x - p.x, (y - p.y) * 1.15, z - p.z) - p.r; if (d < 2) { const fy = p.y - p.r * (p.big ? 0.45 : 0.62);
         v = Math.min(v, Math.max(d * 2.2 + n * 2.4 + n2 * 0.8, (fy - y) * 3 + n2 * 0.5)); } }
       return Math.max(-1.5, Math.min(2.2, v));
     }
@@ -84,7 +96,8 @@
         const j0 = Math.max(1, Math.floor((bl.y - bl.rad - YB) / C)), j1 = Math.min(NY - 1, Math.ceil((bl.y + bl.rad - YB) / C));
         for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
           const px = (cx * CH + i) * C, py = YB + j * C, pz = (cz * CH + k) * C, n = li(i, j, k);
-          if (d[n] > 0 && d[n] < 8 && Math.hypot(px - bl.x, (py - bl.y) * 1.2, pz - bl.z) + noise3(px * 1.3, py * 1.3, pz * 1.3) * 0.5 < bl.rad) { m[n] = bl.t; d[n] += ORE[bl.t].hard; }
+          const ex = px - bl.x, ey = (py - bl.y) * 1.2, ez = pz - bl.z;
+          if (d[n] > 0 && d[n] < 8 && Math.sqrt(ex * ex + ey * ey + ez * ez) + noise3(px * 1.3, py * 1.3, pz * 1.3) * 0.5 < bl.rad) { m[n] = bl.t; d[n] += ORE[bl.t].hard; }
         }
       }
       return {d, m, u, dirty:false};
@@ -193,14 +206,14 @@
     function drop(key) { const me = meshes.get(key); if (me) { scene.remove(me); me.geometry.dispose(); list.splice(list.indexOf(me), 1); } meshes.delete(key); if (deco.delete(key)) decoDirty = true; }
 
     // ---- 挖：橢球範圍內密度減掉（平頂衰減）；回傳挖出的礦格數 ----
-    function carve(p, R, power, ry = 0.75) {
+    function carve(p, R, power, ry = 0.75, remesh = true) {
       const Ry = R / ry, i0 = Math.floor((p.x - R) / C), i1 = Math.ceil((p.x + R) / C), k0 = Math.floor((p.z - R) / C), k1 = Math.ceil((p.z + R) / C);
       const j0 = Math.max(1, Math.floor((p.y - Ry - YB) / C)), j1 = Math.min(NY - 1, Math.ceil((p.y + Ry - YB) / C));
       let solid = 0, hard = 0; const mined = [0, 0, 0, 0, 0];
       for (let k = k0 - 1; k <= k1 + 1; k++) for (let i = i0 - 1; i <= i1 + 1; i++) {
         const cx = Math.floor(i / CH), cz = Math.floor(k / CH), s = chunk(cx, cz), il = i - cx * CH, kl = k - cz * CH;
         for (let j = j0; j <= j1; j++) {
-          const n = li(il, j, kl), dd = Math.hypot(i * C - p.x, (YB + j * C - p.y) * ry, k * C - p.z);
+          const n = li(il, j, kl), dd = len3(i * C - p.x, (YB + j * C - p.y) * ry, k * C - p.z);
           if (dd < R + C * 1.5) s.u[n] = 1;
           if (dd >= R) continue;
           const old = s.d[n]; if (old <= 0) continue; if (old >= 8) { hard++; continue; }
@@ -209,8 +222,8 @@
         }
       }
       if (!solid) return {solid:0, hard, mined};
-      for (let cz = Math.floor((k0 - 2) / CH); cz <= Math.floor((k1 + 1) / CH); cz++) for (let cx = Math.floor((i0 - 2) / CH); cx <= Math.floor((i1 + 1) / CH); cx++) { const s = store.get(KEY(cx, cz)); if (s) { s.dirty = true; if (meshes.has(KEY(cx, cz))) meshChunk(cx, cz); } }
-      rebuildDeco();
+      for (let cz = Math.floor((k0 - 2) / CH); cz <= Math.floor((k1 + 1) / CH); cz++) for (let cx = Math.floor((i0 - 2) / CH); cx <= Math.floor((i1 + 1) / CH); cx++) { const s = store.get(KEY(cx, cz)); if (s) { s.dirty = true; if (remesh && meshes.has(KEY(cx, cz))) meshChunk(cx, cz); } }
+      if (remesh) rebuildDeco();
       return {solid, hard, mined};
     }
     // 從 o 沿 dir 找第一個岩面（最遠 maxD）
@@ -228,7 +241,9 @@
       rebuildDeco();
       return todo.length;
     }
-    return {sample, carve, raycast, stream, oreProx, ORE, meshes:list, worms, HALL, RMAX, C, YB, get loaded() { return store.size; }};
+    // 重播別人（或自己上次）的挖掘紀錄：只改資料、標記要重建，不立刻建網格
+    function replay(p, R, power, ry) { return carve(p, R, power, ry, false); }
+    return {seed:SEED, sample, carve, replay, raycast, stream, oreProx, ORE, meshes:list, worms, HALL, RMAX, C, YB, get loaded() { return store.size; }};
   }
   root.MineWorld = {makeWorld, ORE, noise3, hash};
 })(self);

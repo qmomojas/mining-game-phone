@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
+import {PAGE, PER, WORLD_RADIUS, validWorldId, newMeta, cleanCarve, rateOk} from '../worker/worldlog.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../web');
 const PORT = +process.argv[2] || 8787;
@@ -27,8 +28,11 @@ const server = http.createServer((req, res) => {
 // ---- 最小的 WebSocket（RFC 6455，只處理文字訊息）----
 function frame(text) {
   const p = Buffer.from(text), n = p.length;
-  const h = n < 126 ? Buffer.from([0x81, n]) : n < 65536 ? Buffer.from([0x81, 126, n >> 8, n & 255]) : null;
-  return h ? Buffer.concat([h, p]) : null;
+  let h;
+  if (n < 126) h = Buffer.from([0x81, n]);
+  else if (n < 65536) h = Buffer.from([0x81, 126, n >> 8, n & 255]);
+  else { h = Buffer.alloc(10); h[0] = 0x81; h[1] = 127; h.writeBigUInt64BE(BigInt(n), 2); }
+  return Buffer.concat([h, p]);
 }
 class Sock {
   constructor(s, role) { this.s = s; this.role = role; this.buf = Buffer.alloc(0); this.open = true; }
@@ -50,7 +54,46 @@ class Sock {
     }
   }
 }
+// ---- 世界（跟 worker 的 World 一樣；存到 dev/.data/，重開伺服器也不會重抽）----
+const DATA = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '.data');
+const worlds = new Map();
+function world(id) {
+  let w = worlds.get(id); if (w) return w;
+  const f = path.join(DATA, `world-${id}.json`);
+  let saved = null; try { saved = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
+  w = {meta:saved ? saved.meta : newMeta(id), log:saved ? saved.log : [], socks:new Set(), f, t:null};
+  w.save = () => { clearTimeout(w.t); w.t = setTimeout(() => { fs.mkdirSync(DATA, {recursive:true}); fs.writeFileSync(f, JSON.stringify({meta:w.meta, log:w.log})); }, 300); };
+  if (!saved) w.save();
+  worlds.set(id, w); return w;
+}
+function joinWorld(id, me) {
+  const w = world(id), m = w.meta, players = () => { const o = JSON.stringify({t:'players', n:w.socks.size}); for (const s of w.socks) s.send(o); };
+  w.socks.add(me);
+  me.send(JSON.stringify({t:'world', id:m.id, seed:m.seed, radius:WORLD_RADIUS, created:m.created, n:m.n, mined:m.mined}));
+  for (let i = 0; i * PAGE * PER < w.log.length; i++) me.send(JSON.stringify({t:'log', page:i, c:w.log.slice(i * PAGE * PER, (i + 1) * PAGE * PER)}));
+  me.send(JSON.stringify({t:'ready', n:m.n})); players();
+  const st = {};
+  return {msg(txt) { let x; try { x = JSON.parse(txt); } catch (e) { return; } if (x.t === 'ping') return me.send('{"t":"pong"}');
+      if (x.t !== 'carve' || !rateOk(st, Date.now())) return; const v = cleanCarve(x); if (!v) return;
+      w.log.push(...v.c); m.n++; for (let i = 1; i <= 4; i++) m.mined[i] += v.mined[i]; w.save();
+      const out = JSON.stringify({t:'carve', c:v.c, n:m.n, mined:m.mined}); for (const s of w.socks) if (s !== me) s.send(out);
+      me.send(JSON.stringify({t:'ack', n:m.n, mined:m.mined})); },
+    bye() { w.socks.delete(me); players(); }};
+}
+function handshake(req, socket) {
+  const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  socket.setNoDelay(true);
+}
 server.on('upgrade', (req, socket) => {
+  const u0 = new URL(req.url, 'http://x');
+  if (u0.pathname === '/world') {
+    const id = u0.searchParams.get('w') || 'w1';
+    if (!validWorldId(id)) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
+    handshake(req, socket); const me = new Sock(socket, 'world'), h = joinWorld(id, me);
+    socket.on('data', c => me.feed(c, t => h.msg(t))); let gone = false; const bye = () => { if (!gone) { gone = true; me.open = false; h.bye(); } };
+    socket.on('close', bye); socket.on('error', bye); return;
+  }
   const u = new URL(req.url, 'http://x'), code = (u.searchParams.get('room') || '').toUpperCase(), role = u.searchParams.get('role');
   if (u.pathname !== '/ws' || !CODE.test(code) || !['screen', 'pad'].includes(role)) { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); return; }
   const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
