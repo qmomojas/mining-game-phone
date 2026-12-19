@@ -70,7 +70,7 @@
   const pick = new T.Group(), closeUp = new T.Group(), wrist = new T.Group(), body = new T.Group();
   const turn = new T.Group(), tipMark = new T.Object3D();
   cam.add(closeUp); closeUp.scale.setScalar(.31); closeUp.add(pick); pick.add(wrist); wrist.add(turn); turn.add(body);
-  const forge = Grotto.equip(body);
+  const forge = Grotto.equip(body, {tier:0, q:0});
   // 以握把為轉軸：握點大約在鎬柄下方三成的位置（模型沿 y 軸立著）
   { const bb = new T.Box3().setFromObject(body), c = bb.getCenter(new T.Vector3()), gy = bb.min.y + (bb.max.y - bb.min.y) * 0.3; body.position.set(-c.x, -gy, -c.z); wrist.position.set(c.x, gy, c.z); }
   // VR 手感：鎬頭轉 90°，尖端朝前（往前劈時是尖端先碰到岩壁）；在最前面的尖端放一個標記，算碰撞用
@@ -554,7 +554,7 @@
     else if (m.t === 'news') news(m.txt);
     else if (m.t === 'region') showRegion(m.next);
     else if (m.t === 'pos') onPos(m);
-    else if (m.t === 'gone') { const o = others.get(m.id); if (o) { scene.remove(o.g); others.delete(m.id); } }
+    else if (m.t === 'gone') removeAvatar(m.id);
     else if (m.t === 'log' && Array.isArray(m.c)) applyLog(m.c, m.page * 1500);
     else if (m.t === 'ready') { if (!W) boot(WI.seed); WI.applied = Math.max(WI.applied, m.n); WI.conn = true; renderWorld(); while (unsent.length && worldNet.send(unsent[0])) unsent.shift(); }
     else if (m.t === 'carve' && Array.isArray(m.c) && W) { if (m.n > WI.applied) { replayFlat(m.c); WI.applied = m.n; } WI.n = m.n; WI.mined = m.mined || WI.mined; renderWorld(); }
@@ -587,7 +587,9 @@
   const DEF_STATS = {tier:0, power:1, sharp:0, luck:0, wide:0, need:[0, 0, 0, 2, 3]};
   const stats = () => (ME && ME.stats) || DEF_STATS;
   function setMe(me) {
-    if (!me) return; ME = me;
+    if (!me) return;
+    if (!ME || ME.pick.tier !== me.pick.tier || ME.pick.q !== me.pick.q) forge.update(me.pick);
+    ME = me;
     for (let t = 1; t <= 4; t++) bag[t] = me.ore[t]; renderBag();
     $('gold').textContent = me.gold; $('frag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pickName').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
     tellPhone();
@@ -642,13 +644,13 @@
     else if (station.kind !== 'forge') toast('要站在鍛造坊旁邊', 0xffb347);
     else if (m.a === 'forgeStart') worldNet.send({t:'forge', a:'start', mat:m.mat});
     else if (m.a === 'forgeResume' && ME && ME.forge) openForge(ME.forge.step);
-    else if (m.a === 'quench' && fui.step === 'hammer') { fui.begin('quench'); fq0 = aim.tq.clone(); tellPhone(); }
+    else if (m.a === 'quench' && fui.step === 'hammer') { fui.begin('quench', {tier:ME.forge.mat, q:ME.forge.q}); fq0 = aim.tq.clone(); tellPhone(); }
     else if (m.a === 'abort') { worldNet.send({t:'forge', a:'abort'}); }
   }
 
   // ---- 鍛造：大螢幕疊層（web/js/forgeui.js），結果由伺服器擲骰 ----
-  const fui = ForgeUI.make($('forgeCv')); let fq0 = new T.Quaternion();
-  function openForge(step) { const f = ME && ME.forge; fui.begin(step, step === 'hammer' && f ? {q:f.q, fail:f.fail} : {}); fq0 = aim.tq.clone(); P.move = P.turn = 0; tellPhone(); }
+  const fui = ForgeUI.make($('forgeCv'), renderer); let fq0 = new T.Quaternion();
+  function openForge(step) { const f = ME && ME.forge; fui.begin(step, f ? {tier:f.mat, q:f.q, fail:f.fail} : {}); fq0 = aim.tq.clone(); P.move = P.turn = 0; tellPhone(); }
   function closeForge() { fui.close(); tellPhone(); }
   function forgeRel() { const r = fq0.clone().invert().multiply(aim.tq), e = new T.Euler().setFromQuaternion(r, 'YXZ'); return {yaw:e.y, pitch:e.x, roll:e.z}; }
   function stepForge(dt) {
@@ -677,27 +679,27 @@
   function bigText(t) { const big = $('bigHit'); big.textContent = t; big.classList.remove('on'); void big.offsetWidth; big.classList.add('on'); }
 
   // ---- 多人：別人的位置、名字、手上的鎬 ----
-  const others = new Map(), TIER_COLOR = [0x9aa3ab, 0x3ee8ff, 0x5dff9a, 0xffa63e, 0xff4fd8];
-  function avatar(name, id) {
-    const g = new T.Group(); let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    const cloth = new T.MeshStandardMaterial({color:new T.Color().setHSL((h % 360) / 360, 0.45, 0.45), roughness:0.9}), skin = new T.MeshStandardMaterial({color:0xc58c62, roughness:0.8});
-    const body = new T.Mesh(new T.CylinderGeometry(0.26, 0.3, 1.1, 10), cloth); body.position.y = 0.85; g.add(body);
-    const head = new T.Mesh(new T.SphereGeometry(0.2, 12, 10), skin); head.position.y = 1.58; g.add(head);
-    const arm = new T.Group(); arm.position.set(0.3, 1.3, 0); g.add(arm);
-    const handle = new T.Mesh(new T.CylinderGeometry(0.025, 0.025, 0.9, 6), new T.MeshStandardMaterial({color:0x7a5235})); handle.position.set(0, 0.2, -0.3); handle.rotation.x = 1.2; arm.add(handle);
-    const headM = new T.Mesh(new T.BoxGeometry(0.5, 0.06, 0.08), new T.MeshStandardMaterial({color:0x9aa3ab, metalness:0.6, roughness:0.4})); headM.position.set(0, 0.6, -0.48); arm.add(headM);
+  const others = new Map();
+  function removeAvatar(id) {
+    const o = others.get(id);
+    if (!o) return;
+    scene.remove(o.g); others.delete(id);
+    o.tag.material.map.dispose(); o.tag.material.dispose(); o.dispose();
+  }
+  function avatar(name, tier) {
+    const {group:g, arm, setTier, dispose} = Grotto.miner(name, tier);
     const tag = label(name, '#fff3cf'); tag.position.y = 2.1; tag.scale.set(1.2, 0.3, 1); g.add(tag);
-    scene.add(g); return {g, arm, headM, tag, at:new T.Vector3(), yaw:0, seen:0, sw:0, name};
+    scene.add(g); return {g, arm, setTier, dispose, tag, at:new T.Vector3(), yaw:0, seen:0, sw:0, name};
   }
   function onPos(m) {
     if (m.id === PID) return; let o = others.get(m.id);
-    if (!o) { o = avatar(m.name, m.id); others.set(m.id, o); o.g.position.set(m.x, m.y, m.z); news(`👋 ${m.name} 進到礦坑了`); }
-    o.at.set(m.x, m.y, m.z); o.yaw = m.yaw; o.seen = performance.now(); if (m.sw) o.sw = 1; o.headM.material.color.setHex(TIER_COLOR[m.tier || 0]);
+    if (!o) { o = avatar(m.name, m.tier); others.set(m.id, o); o.g.position.set(m.x, m.y, m.z); news(`👋 ${m.name} 進到礦坑了`); }
+    o.at.set(m.x, m.y, m.z); o.yaw = m.yaw; o.seen = performance.now(); if (m.sw) o.sw = 1; o.setTier(m.tier);
   }
   function stepOthers(dt) {
     const now = performance.now();
     for (const [id, o] of others) {
-      if (now - o.seen > 8000) { scene.remove(o.g); others.delete(id); continue; }
+      if (now - o.seen > 8000) { removeAvatar(id); continue; }
       o.g.position.lerp(o.at, 1 - Math.pow(0.002, dt)); let dy = o.yaw - o.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); o.g.rotation.y += dy * Math.min(1, dt * 10);
       o.sw = Math.max(0, o.sw - dt * 3); o.arm.rotation.x = -Math.sin(o.sw * Math.PI) * 1.4;
     }
@@ -748,7 +750,8 @@
     const label = `深度 ${Math.max(0, -P.pos.y).toFixed(0)} m・離大廳 ${Math.hypot(P.pos.x, P.pos.z).toFixed(0)} m`;
     if (depth.textContent !== label) depth.textContent = label;
     renderer.info.reset();
-    renderer.render(scene, cam);
+    if (fui.step) fui.render();
+    else renderer.render(scene, cam);
     if (fixedT === null) requestAnimationFrame(frame);
   }
   // Count the whole scene once per frame.
