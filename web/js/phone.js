@@ -122,9 +122,11 @@
   // ---- 圓形搖桿：上下＝前進後退、左右＝轉向；放開自動回中 ----
   (() => {
     const el = $('stick'), knob = $('knob'); let id = null, last = {x:0, y:0}, sentAt = 0;
-    const send = (x, y, force) => { const now = performance.now(); if (!force && now - sentAt < 50) return; if (!force && Math.abs(x - last.x) < 0.04 && Math.abs(y - last.y) < 0.04) return; sentAt = now; last = {x, y}; net && net.send({t:'move', x:+x.toFixed(2), y:+y.toFixed(2)}); };
+    const send = (x, y, force) => { const now = performance.now(); if (!force && now - sentAt < 33) return; if (!force && Math.abs(x - last.x) < 0.03 && Math.abs(y - last.y) < 0.03) return; sentAt = now; last = {x, y}; net && net.send({t:'move', x:+x.toFixed(2), y:+y.toFixed(2)}); };
     const at = e => { const r = el.getBoundingClientRect(), R = r.width / 2; let dx = (e.clientX - r.left - R) / (R * 0.72), dy = (e.clientY - r.top - R) / (R * 0.72); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
-      knob.style.transform = `translate(${dx * R * 0.72}px, ${dy * R * 0.72}px)`; const dz = l < 0.15 ? 0 : 1; send(dx * dz, -dy * dz); };
+      knob.style.transform = `translate(${dx * R * 0.72}px, ${dy * R * 0.72}px)`;
+      // 中間 12% 是死區；之後用平滑曲線（推一點點＝慢慢走，推到底＝全速），比線性好控制
+      const m = Math.min(1, l), k = m < 0.12 ? 0 : Math.pow((m - 0.12) / 0.88, 1.4) / (m || 1); send(dx * k, -dy * k); };
     el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); at(e); });
     el.addEventListener('pointermove', e => { if (e.pointerId === id) at(e); });
     const up = e => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; send(0, 0, true); };
@@ -164,7 +166,7 @@
 
   // ---- 卡住了：按住 1 秒回大廳（按住才算，避免揮的時候誤觸）----
   (() => { const b = $('home'); let tm = null;
-    const on = e => { e.preventDefault(); b.classList.add('hold'); tm = setTimeout(() => { tm = null; b.classList.remove('hold'); net && net.send({t:'home'}); flash('回到大廳', ''); Feel.buzz(40); }, 1000); };
+    const on = e => { e.preventDefault(); b.classList.add('hold'); tm = setTimeout(() => { tm = null; b.classList.remove('hold'); net && net.send({t:'home'}); flash('回到村子', '右邊收購站賣礦・左邊鍛造坊打鎬'); Feel.buzz(40); }, 1000); };
     const off = () => { if (tm) clearTimeout(tm); tm = null; b.classList.remove('hold'); };
     b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointerleave', off); b.addEventListener('pointercancel', off); })();
 

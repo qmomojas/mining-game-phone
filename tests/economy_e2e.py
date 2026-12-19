@@ -16,21 +16,12 @@ async def main():
         await ph.goto(f"http://localhost:8787/p/{code}"); await ph.click('#go'); await ph.wait_for_timeout(700)
         await ph.evaluate("__phone.orient(0,90,0)"); await ph.click('#zero'); await scr.wait_for_timeout(400)
         out['開始'] = await scr.evaluate("[__game.me.gold, __game.me.ore, __game.me.pick.name]")
-        # 1) 挖礦：走到閃光前劈（用力劈 s=1）
-        for it in range(300):
-            st = await scr.evaluate("""(()=>{const g=__game,n=g.nearest,P=g.P; if(!n) return null; const dx=n.p.x-P.pos.x,dz=n.p.z-P.pos.z,dy=n.p.y-(P.pos.y+1.62); let d=Math.atan2(-dx,-dz)-P.yaw; d=Math.atan2(Math.sin(d),Math.cos(d)); return {d, dist:Math.hypot(dx,dz), pitch:Math.atan2(dy,Math.hypot(dx,dz)), ore:g.me.ore.reduce((a,b)=>a+b,0)};})()""")
-            if st and st['ore'] >= 3: break
-            if not st: await ph.evaluate("__phone.net.send({t:'move',x:0.4,y:0.7})"); await scr.wait_for_timeout(200); continue
-            if st['dist'] > 1.4 or abs(st['d']) > 0.4:
-                await ph.evaluate(f"__phone.net.send({{t:'move',x:{max(-1,min(1,-st['d']*1.5)):.2f},y:{1 if abs(st['d'])<0.5 and st['dist']>1.4 else 0}}})"); await scr.wait_for_timeout(120); continue
-            await ph.evaluate("__phone.net.send({t:'move',x:0,y:0})")
-            await ph.evaluate(f"__phone.orient({math.degrees(st['d']):.1f},{90+math.degrees(st['pitch']):.1f},0)"); await scr.wait_for_timeout(500)
-            await ph.evaluate("__phone.net.send({t:'g',type:'swing',dir:'down',s:1})"); await scr.wait_for_timeout(700)
-            await ph.evaluate("__phone.orient(0,90,0)"); await ph.click('#zero'); await scr.wait_for_timeout(300)
+        # 1) 挖礦的部分由 tests/human_sim.py（擬真手機）測；這裡直接用本機伺服器補 3 顆礦，專心測後面的流程
+        await scr.evaluate("__game.devGive(3, 0)"); await scr.wait_for_timeout(600)
         out['挖完（伺服器記的背包）'] = await scr.evaluate("__game.me.ore")
         # 2) 回大廳 → 走到收購站 → 手機按全賣
         await ph.dispatch_event('#home', 'pointerdown'); await ph.wait_for_timeout(1300)
-        await scr.evaluate("(()=>{const P=__game.P; P.pos.set(3.4, P.pos.y, 3.6);})()"); await scr.wait_for_timeout(800)
+        await scr.evaluate("(()=>{const P=__game.P; P.pos.set(-4, P.pos.y, 9.2);})()"); await scr.wait_for_timeout(800)
         out['站點'] = await scr.evaluate("__game.station")
         await ph.wait_for_selector('#panel button[data-a=sell]', timeout=4000)
         g0 = await scr.evaluate("__game.me.gold")
@@ -43,7 +34,7 @@ async def main():
         await scr.evaluate("(()=>{ })()")
         await scr.evaluate("__game.devGive && __game.devGive(20, 2000)")
         await scr.wait_for_timeout(500)
-        await scr.evaluate("(()=>{const P=__game.P; P.pos.set(-3.4, P.pos.y, 3.6);})()"); await scr.wait_for_timeout(800)
+        await scr.evaluate("(()=>{const P=__game.P; P.pos.set(4, P.pos.y, 9.2);})()"); await scr.wait_for_timeout(800)
         out['站點2'] = await scr.evaluate("__game.station")
         await ph.wait_for_selector('#panel button[data-a=forgeStart][data-mat="2"]:not([disabled])', timeout=4000); await ph.click('#panel button[data-a=forgeStart][data-mat="2"]')
         await scr.wait_for_function("__game.forgeStep === 'cut'", timeout=4000)

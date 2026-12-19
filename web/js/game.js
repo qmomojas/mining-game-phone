@@ -40,15 +40,20 @@
   const solidAt = (x, y, z) => W.sample(x, y, z) > 0.02;
   function bodyHit(x, y, z) { for (const h of [0.35, 0.95, 1.55]) for (const [dx, dz] of [[0,0],[RAD,0],[-RAD,0],[0,RAD],[0,-RAD]]) if (solidAt(x + dx, y + h, z + dz)) return true; return false; }
   function physics(dt) {
-    if (P.turn) { const d = P.turn * Math.abs(P.turn) * 2.2 * dt; P.yaw -= d; aim.base -= d; aim.yawT -= d; lookBase.yaw = P.yaw; lookTarget = null; }   // 推越多轉越快
+    // 轉向：搖桿左右推越多轉越快，角速度有加減速（不會一推就猛轉、一放就急停）
+    P.tv = (P.tv || 0) + ((P.turn * Math.abs(P.turn) * 2.4) - (P.tv || 0)) * (1 - Math.exp(-dt * 9));
+    if (Math.abs(P.tv) > 1e-4) { const d = P.tv * dt; P.yaw -= d; aim.base -= d; aim.yawT -= d; lookBase.yaw = P.yaw; lookTarget = null; }
     const fwd = new T.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)), right = new T.Vector3(-fwd.z, 0, fwd.x);
     const k = P.keys, mv = new T.Vector3();
     mv.addScaledVector(fwd, (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + P.move).addScaledVector(right, (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0) + P.strafe);
     if (mv.lengthSq() > 1) mv.normalize();
-    const sp = 4.2;
-    for (const ax of ['x', 'z']) { const step = mv[ax] * sp * dt; if (!step) continue; const nx = P.pos.x + (ax === 'x' ? step : 0), nz = P.pos.z + (ax === 'z' ? step : 0);
+    // 走路：速度有加減速（約 0.25 秒到全速、0.15 秒停下），不會一頓一頓
+    const sp = 4.2; P.hv = P.hv || new T.Vector3(); const want = mv.multiplyScalar(sp), acc = want.lengthSq() > P.hv.lengthSq() ? 16 : 26;
+    P.hv.x += Math.max(-acc * dt, Math.min(acc * dt, want.x - P.hv.x)); P.hv.z += Math.max(-acc * dt, Math.min(acc * dt, want.z - P.hv.z));
+    for (const ax of ['x', 'z']) { const step = P.hv[ax] * dt; if (Math.abs(step) < 1e-5) continue; const nx = P.pos.x + (ax === 'x' ? step : 0), nz = P.pos.z + (ax === 'z' ? step : 0);
       if (!bodyHit(nx, P.pos.y, nz)) { P.pos.x = nx; P.pos.z = nz; }
-      else if (P.ground && !bodyHit(nx, P.pos.y + 0.45, nz)) { P.pos.x = nx; P.pos.z = nz; P.pos.y += 0.45; } }   // 爬上小台階
+      else if (P.ground && !bodyHit(nx, P.pos.y + 0.45, nz)) { P.pos.x = nx; P.pos.z = nz; P.pos.y += 0.45; }   // 爬上小台階（鏡頭高度另外平滑，不會一跳）
+      else P.hv[ax] = 0; }   // 撞牆：這個方向的速度歸零（沿著牆滑）
     const wasGround = P.ground;
     P.vel.y -= 22 * dt; if (k.Space && P.ground) { P.vel.y = 6.5; P.ground = false; }
     let ny = P.pos.y + P.vel.y * dt; P.ground = false;
@@ -75,7 +80,8 @@
     const topY = Math.max(...pts.map(p => p.y)), head = pts.filter(p => p.y > topY - 0.25);   // 鎬頭：最上面那一段
     const tip = head.reduce((a, b) => (b.z < a.z ? b : a), head[0] || new T.Vector3(0, 0.3, -0.15));   // 最前面（-z）的尖端
     tipMark.position.copy(tip); wrist.add(tipMark); }
-  const REST = {x:.2, y:-.17, z:-.453, rx:-.32, ry:-.09, rz:.18};
+  const REST_VR = {x:.2, y:-.17, z:-.453, rx:-.32, ry:-.09, rz:.18}, REST_KB = {x:.32, y:-.19, z:-.453, rx:-.32, ry:-.09, rz:.29};
+  let REST = REST_VR;
   let swing = null;    // {t, kind, dur, hitAt, done}
   // 手機姿態（相對於「歸零」時的方向）：瞄準和礦鎬都跟著它
   const aim = {q:new T.Quaternion(), tq:new T.Quaternion(), at:0, frozen:false, base:Math.PI, yawT:Math.PI, pitchT:0};
@@ -125,6 +131,7 @@
     let dy = aim.yawT - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (aim.pitchT - P.pitch) * k;
   }
   function animPick(dt, t) {
+    const live = phoneLive(); REST = live ? REST_VR : REST_KB; turn.rotation.y = live ? -Math.PI / 2 : 0;   // 手機＝VR 手（鎬尖朝前）；鍵盤滑鼠＝原本的擺法
     let x = REST.x, y = REST.y + Math.sin(t * 2) * 0.008 + (P.move || P.strafe || anyKey() ? Math.sin(t * 9) * 0.015 : 0), z = REST.z, rx = REST.rx, rz = REST.rz;
     if (swing) { const u = (t - swing.t) / swing.dur;
       if (u >= 1) swing = null;
@@ -354,6 +361,8 @@
       og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.25 + 0.55 * v, t + 0.005); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.25 + 0.15 * v); o.start(t); o.stop(t + 0.45);
       const b = a.createBufferSource(), n = Math.floor(a.sampleRate * (0.12 + 0.2 * v)), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.5);
       const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400 + 1600 * v; f.Q.value = 0.8; b.buffer = buf; b.connect(f); f.connect(g); g.gain.setValueAtTime(0.25 + 0.4 * v, t); b.start(t); return; }
+    if (kind === 'step') { const b = a.createBufferSource(), n = Math.floor(a.sampleRate * 0.09), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+      const f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 380 + Math.random() * 160; b.buffer = buf; b.connect(f); f.connect(g); g.gain.setValueAtTime(0.05 + 0.07 * v, t); b.start(t); return; }
     if (kind === 'crack') { for (let i = 0; i < 3; i++) { const o = a.createOscillator(), og = a.createGain(); o.type = 'square'; o.frequency.value = 2600 + v * 1800 + i * 700; o.connect(og); og.connect(a.destination); og.gain.setValueAtTime(0.0001, t + i * 0.03); og.gain.exponentialRampToValueAtTime(0.05, t + i * 0.03 + 0.003); og.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.03 + 0.08); o.start(t + i * 0.03); o.stop(t + i * 0.03 + 0.1); } return; }
     if (kind === 'clank') { const b = a.createBufferSource(), buf = a.createBuffer(1, a.sampleRate * 0.2, a.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, kind === 'clank' ? 1 : 3);
       const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2400; b.buffer = buf; b.connect(f); f.connect(g); g.gain.setValueAtTime(0.5, t); b.start(); }
@@ -384,7 +393,7 @@
     else if (m.t === 'blow' && dust && m.id === dust.id && WI.online) worldNet.send({t:'blow', id:m.id, ok:!!m.ok});   // 伺服器決定給不給
     else if (m.t === 'blow' && dust && m.id === dust.id) { const t = dust.t; dust = null; $('dust').classList.add('hidden');
       if (m.ok) { bag[t] += 1; renderBag(); toast(`吹乾淨了！${ORE[t].name} +1`, ORE[t].hex); sfx('ore'); } else toast('岩灰沒吹掉，這顆就算了', 0x8fa6c4); }
-    else if (m.t === 'home') { P.pos.set(0, 0.05, 6); P.vel.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; P.pitch = aim.pitchT = 0; eyeY = null; toast('回到大廳', 0x3ef2d0); }
+    else if (m.t === 'home') { P.pos.set(0, 0.05, 6); P.vel.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; P.pitch = aim.pitchT = 0; eyeY = null; toast('回到村子：右邊收購站賣礦、左邊鍛造坊打鎬', 0x3ef2d0); tut.home = true; }
     else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
     else if (m.t === 'act' && m.a === 'region') goRegion();
     else if (m.t === 'act') act(m);
@@ -454,9 +463,12 @@
   const STEPS = [
     ['連線', '手機掃 QR code 連線，或按「先用鍵盤滑鼠玩」'],
     ['走過去', '跟著金色箭頭，用搖桿走到岩壁上一閃一閃的地方'],
-    ['對準', '轉手機讓畫面中間的準星對準閃光，準星會變金色'],
-    ['劈下去', '手機像拿著鎬，用力往下劈'],
-    ['挖到礦', '繼續挖：碎石帶光、閃光變多，代表礦就在裡面'],
+    ['對準', '站到岩壁前一步，轉手機讓準星（鎬尖會碰到的地方）落在閃光上，準星會變金色'],
+    ['劈下去', '手機像拿著鎬，往前劈下去，鎬尖碰到才挖得動；劈越快裂越多'],
+    ['挖到礦', '礦裂到 100% 就會碎開掉進背包'],
+    ['回村', '按住手機的「回村」1 秒，回到村子（收購站、鍛造坊）'],
+    ['賣礦', '走到右邊的收購站，在手機上把礦賣掉換金幣'],
+    ['鍛造', '走到左邊的鍛造坊，用礦和金幣打一把更好的鎬'],
   ];
   let stepsKey = '';
   function stepGuide(dt) {
@@ -464,10 +476,12 @@
     for (const g of glints) if (g.visible) { const k = 0.55 + 0.45 * Math.sin(clock * 5 + g.userData.ph), near = nearest && g.position.distanceTo(nearest.p) < 0.01, d = g.position.distanceTo(cam.position);
       g.scale.setScalar((0.8 + 0.9 * k) * (near ? 1.4 : 1) * Math.max(1, d / 8)); g.material.opacity = 0.55 + 0.45 * k; }   // 遠的也看得到；最近的一顆更大
     if (nearest && nearest.d < 3.8) tut.near = true;
-    const done = [padOn || tut.kb, tut.near || tut.dug, tut.aimed || tut.dug, tut.dug, tut.ore], cur = done.indexOf(false);
+    const sold = ME && ME.sold > 0, forged = ME && ME.pick && ME.pick.tier > 0;
+    const done = [padOn || tut.kb, tut.near || tut.dug, tut.aimed || tut.dug, tut.dug, tut.ore, tut.home || sold || forged, sold || forged, forged], cur = done.indexOf(false);
     const key = done.join() + cur;
     if (key !== stepsKey) { stepsKey = key; $('steps').innerHTML = STEPS.map(([t, d], i) => `<li class="${done[i] ? 'done' : i === cur ? 'now' : ''}"><b>${t}</b>・${d}</li>`).join('');
-      if (cur < 0 && !tut.doneAt) { tut.doneAt = clock; toast('學會了！之後跟著閃光找礦', 0xffd678); } }
+      if (cur < 0 && !tut.doneAt) { tut.doneAt = clock; toast('全部學會了！挖更深、鍛更好的鎬', 0xffd678); }
+      if (cur === 5 && !tut.homeHint) { tut.homeHint = true; setTimeout(() => toast('挖到礦了！按住手機的「回村」可以回去賣礦、鍛造', 0xffd678), 1600); } }
     $('guide').classList.toggle('min', tut.doneAt && clock - tut.doneAt > 6);
     // 箭頭：最近的閃光不在畫面中間附近、或還很遠時，在螢幕邊緣指向它
     const ar = $('arrow');
@@ -479,6 +493,19 @@
     ar.style.transform = `translate(${sx}px, ${sy}px)`; ar.querySelector('i').style.transform = `rotate(${ang}rad)`;
     ar.querySelector('span').textContent = `礦的閃光・${nearest.d.toFixed(0)} m`; ar.classList.add('on');
   }
+
+  // ---- 回村：離村子遠的時候，螢幕邊緣有一個藍色箭頭指回村子（背包有礦時一直顯示）----
+  function stepHomeArrow() {
+    const ar = $('homeArrow'), d = Math.hypot(P.pos.x, P.pos.z - 9) + Math.abs(P.pos.y) * 0.5, has = bag.slice(1).some(n => n > 0);
+    tut.home = tut.home || (tut.ore && d < 6);
+    if (d < 10 || !(has || d > 40) || fui.step) { ar.classList.remove('on'); return; }
+    const v = new T.Vector3(0, 1.5, 10).project(cam), behind = v.z > 1; let x = behind ? -v.x : v.x, y = behind ? -v.y : v.y; const L = Math.hypot(x, y) || 1;
+    const onScreen = !behind && Math.abs(v.x) < 0.8 && Math.abs(v.y) < 0.8, R = Math.min(innerWidth, innerHeight) * 0.36, sx = onScreen ? v.x * innerWidth / 2 : x / L * R, sy = Math.min(innerHeight / 2 - 110, onScreen ? -v.y * innerHeight / 2 : -y / L * R);
+    ar.style.transform = `translate(${sx}px, ${sy}px)`; ar.querySelector('i').style.transform = `rotate(${Math.atan2(sy, sx) + Math.PI / 2}rad)`;
+    ar.querySelector('span').textContent = `村子・${d.toFixed(0)} m${has ? '・手機按住「回村」' : ''}`; ar.classList.add('on');
+  }
+  // 村子的光柱：遠遠就看得到村子在哪
+  function beacon(x, y, z, color) { const m = new T.Mesh(new T.CylinderGeometry(0.35, 0.6, 40, 12, 1, true), new T.MeshBasicMaterial({color, transparent:true, opacity:0.18, blending:T.AdditiveBlending, depthWrite:false, side:T.DoubleSide})); m.position.set(x, y + 20, z); scene.add(m); return m; }
 
   // ---- 全服共用的世界：種子＋挖掘紀錄（見 docs/protocol.md「世界」）----
   const WORLD_ID = ((new URLSearchParams(location.search).get('world')) || 'w1').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'w1';
@@ -546,8 +573,8 @@
 
   // ---- 站點：大廳裡的收購站和鍛造坊（暫用簡單模型，正式模型由 3D 美術做，見 docs/art-style/town-brief.md）----
   const STATIONS = [
-    {kind:'sell', name:'收購站', x:3.4, z:2.2, color:0xd9a441, tip:'在手機上選要賣的礦'},
-    {kind:'forge', name:'鍛造坊', x:-3.4, z:2.2, color:0xff7a3d, tip:'在手機上選鋼胚，開始鍛造'},
+    {kind:'sell', name:'收購站', x:-4, z:10.5, color:0xd9a441, tip:'在手機上選要賣的礦'},
+    {kind:'forge', name:'鍛造坊', x:4, z:10.5, color:0xff7a3d, tip:'在手機上選鋼胚，開始鍛造'},
   ];
   function groundAt(x, z) { for (let y = 4; y > -12; y -= 0.05) if (W.sample(x, y, z) > 0.02) return y; return 0; }
   function label(txt, color) { const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d'); g.font = '700 34px system-ui'; g.textAlign = 'center'; g.fillStyle = 'rgba(12,16,24,.75)'; g.fillRect(0, 6, 256, 52); g.fillStyle = color; g.fillText(txt, 128, 44);
@@ -569,7 +596,7 @@
       }
       const post = new T.Mesh(new T.CylinderGeometry(0.04, 0.04, 2.2, 6), wood); post.position.set(0.9, 1.1, -0.3); g.add(post);
       const sign = label(st.name, '#' + st.color.toString(16).padStart(6, '0')); sign.position.set(0.9, 2.35, -0.3); g.add(sign);
-      scene.add(g); st.g = g;
+      scene.add(g); st.g = g; st.beacon = beacon(st.x, y, st.z, st.color);
     }
   }
   const station = {kind:null};
@@ -669,7 +696,9 @@
     const sdt = hitStop > 0 ? dt * 0.06 : dt; hitStop = Math.max(0, hitStop - dt);
     if (fui.step) { P.move = P.turn = 0; } else stepAim(dt);   // 鍛造時畫面不動，手機的轉動都拿去鍛造
     physics(sdt); W.stream(P.pos, 2);
-    stepStations(dt); stepForge(dt); stepOthers(dt); sendPos(dt);
+    stepStations(dt); stepForge(dt); stepOthers(dt); sendPos(dt); stepHomeArrow();
+    // 腳步聲：走過約 0.75 m 一步，速度越快越大聲
+    { const hs = P.hv ? Math.hypot(P.hv.x, P.hv.z) : 0; if (P.ground && hs > 0.5) { P.stepAcc = (P.stepAcc || 0) + hs * dt; if (P.stepAcc > 0.75) { P.stepAcc = 0; sfx('step', Math.min(1, hs / 4.2)); } } }
     shake *= Math.pow(0.002, dt); kick *= Math.pow(0.0008, dt); push *= Math.pow(0.0004, dt);
     eyeY = eyeY === null ? P.pos.y : eyeY + (P.pos.y - eyeY) * Math.min(1, dt * 14);
     cam.position.set(P.pos.x + (Math.random() - 0.5) * shake, eyeY + EYE + (Math.random() - 0.5) * shake, P.pos.z).addScaledVector(pushDir, push);   // 命中時鏡頭往前一頓
