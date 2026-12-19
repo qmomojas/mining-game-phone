@@ -8,7 +8,7 @@
   let net = null, det = new Gesture.GestureDetector(), mode = 'mine';
   let screenOn = false, yaw0 = null, pitch0 = 0, lastLook = 0, freezeUntil = 0, dragYaw = 0, dragPitch = 0;
   let orient = {a:0, b:0, g:0, ok:false}, rec = null;
-  const ORE = {1:'藍晶', 2:'翠晶', 3:'熔晶', 4:'虹晶'};
+  const ORE = {1:'銅頁石', 2:'翠晶', 3:'熔晶', 4:'虹晶'};
 
   $('go').onclick = async () => {
     const code = $('code').value.trim().toUpperCase();
