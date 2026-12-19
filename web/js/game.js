@@ -181,6 +181,8 @@
     for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.ceil(bagCells[t] / 2) - bag[t]; /* 挖到一點礦就算一顆，不用敲兩下才進背包 */ if (n > 0) { bag[t] += n; got += n; gotT = t; } }
     const [near, nt] = W.oreProx(hit.p.x, hit.p.y, hit.p.z);
     if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); tut.ore = true; }
+    // 比較稀有的礦（翠晶以上）上面蓋著岩灰：手機吹氣吹乾淨多拿一顆
+    if (got && gotT >= 2 && phoneLive() && !dust) startDust(gotT);
     else if (r.hard) { toast('底岩，挖不動', 0x8fa6c4); sfx('clank'); }
     else { sfx('hit'); if (near < 2.5 && !hinted) { hinted = true; toast('碎石帶著光…附近有礦', ORE[nt].hex); } }
     net && net.send({t:'hit', ore:gotT, n:got, total:gotT ? bag[gotT] : 0, hard:!!r.hard && !r.solid, near:near < 2.5});
@@ -247,6 +249,9 @@
   function onMsg(m) {
     if (m.t === 'hello') setPad(!!m.peer);
     else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; } }
+    else if (m.t === 'blowp' && dust && m.id === dust.id) $('dustBar').style.width = Math.round(Math.max(0, Math.min(1, +m.p || 0)) * 100) + '%';
+    else if (m.t === 'blow' && dust && m.id === dust.id) { const t = dust.t; dust = null; $('dust').classList.add('hidden');
+      if (m.ok) { bag[t] += 1; renderBag(); toast(`吹乾淨了！${ORE[t].name} +1`, ORE[t].hex); sfx('ore'); } else toast('岩灰沒吹掉，這顆就算了', 0x8fa6c4); }
     else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
     else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
@@ -282,6 +287,12 @@
   const glints = []; for (let i = 0; i < 12; i++) { const sp = new T.Sprite(new T.SpriteMaterial({map:starTex, transparent:true, depthWrite:false, blending:T.AdditiveBlending, fog:false})); sp.visible = false; sp.userData.ph = Math.random() * 6; scene.add(sp); glints.push(sp); }
   const tut = {kb:false, near:false, aimed:false, dug:false, ore:false, doneAt:0};
   let glintT = 0, nearest = null;
+  let dust = null, dustId = 0, proxSent = {d:-9, t:0};
+  function startDust(t) { dust = {id:++dustId, t, until:performance.now() + 5600}; net && net.send({t:'dust', id:dust.id, ore:t}); $('dustBar').style.width = '0%'; $('dust').classList.remove('hidden'); }
+  function sendProx() {   // 最近的礦閃光有多近：手機用來「滴滴」提示
+    if (!net || !padOn) return; const d = nearest ? Math.round(nearest.d * 10) / 10 : -1, now = performance.now();
+    if (Math.abs(d - proxSent.d) >= 0.2 || now - proxSent.t > 2000) { proxSent = {d, t:now}; net.send({t:'prox', d}); }
+  }
   function updateGlints() {
     const o = cam.getWorldPosition(new T.Vector3()), list = W.blobsNear(P.pos.x, P.pos.z, 24).map(b => ({b, d:Math.hypot(b.x - o.x, b.y - o.y, b.z - o.z)})).sort((a, b) => a.d - b.d).slice(0, 30);
     let n = 0; nearest = null;
@@ -292,6 +303,8 @@
       const g = glints[n++]; g.position.copy(h.p).addScaledVector(dir, -0.12); g.visible = true; g.userData.t = b.t; g.userData.b = b;
       if (!nearest || h.t < nearest.d) nearest = {p:g.position.clone(), d:h.t}; }
     for (let i = n; i < glints.length; i++) glints[i].visible = false;
+    sendProx();
+    if (dust && performance.now() > dust.until) { dust = null; $('dust').classList.add('hidden'); }
   }
   const STEPS = [
     ['連線', '手機掃 QR code 連線，或按「先用鍵盤滑鼠玩」'],
@@ -411,5 +424,5 @@
   }
   requestAnimationFrame(frame);
   // 測試用
-  window.__game = {P, aim, glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+  window.__game = {P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();

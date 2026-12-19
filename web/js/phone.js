@@ -23,6 +23,7 @@
     } catch (e) { /* 有些瀏覽器有這個函式但不用問：照樣開始 */ }
     if (denied) { $('why').textContent = '動作感測被拒絕了：請到「設定 › Safari › 動作與方向取用」打開後重新整理。（還是可以用拖曳和按鈕玩）'; }
     if (!window.isSecureContext && !/localhost|127\.0\.0\.1/.test(location.host)) { $('why').textContent = '手機必須用 https 網址開，才拿得到動作感測。'; }
+    Feel.unlock();   // 手機喇叭：要在這次點擊裡解鎖
     localStorage.setItem('room', code);
     $('start').classList.add('hidden'); $('pad').classList.remove('hidden'); $('room').textContent = '房間 ' + code;
     try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}   // 不要等：有些瀏覽器會卡住
@@ -35,12 +36,14 @@
   function setConn(t, cls) { $('conn').textContent = t; $('conn').className = 'chip ' + (cls || ''); }
   function onMsg(m) {
     if (m.t === 'hello' || m.t === 'peer') { if (m.t === 'hello' ? m.peer : m.role === 'screen') screenOn = m.t === 'hello' ? m.peer : m.on; setConn(screenOn ? '已連上螢幕' : '等待電腦螢幕…', screenOn ? 'ok' : ''); }
-    if (m.t === 'hit' && m.miss) { flash('揮空了', '走近岩壁，螢幕準星變亮再揮'); return; }
+    if (m.t === 'hit' && m.miss) { flash('揮空了', '走近岩壁，螢幕準星變亮再揮'); Feel.play('miss'); return; }
     if (m.t === 'hit') {
       const ore = ORE[m.ore];
       flash(ore ? `${ore} +${m.n || 1}` : (m.hard ? '太硬了！' : '碎石'), ore ? `背包 ${ore} ${m.total || ''}` : (m.near ? '碎石帶著光…附近有礦' : ''), !!ore);
-      if (navigator.vibrate) navigator.vibrate(ore ? [30, 40, 60] : m.hard ? [80] : [25]);
+      if (ore) { Feel.play('ore', m.ore); Feel.buzz([30, 40, 60, 40, 90]); } else if (m.hard) { Feel.play('hard'); Feel.buzz(80); } else Feel.play('rubble');
     }
+    if (m.t === 'prox') prox = +m.d;
+    if (m.t === 'dust') dustStart(m);
     if (m.t === 'mode') { mode = m.mode; }
   }
 
@@ -101,6 +104,7 @@
     if (ev && ev.type === 'weak') { flash('再用力一點', '像拿鎬一樣，從肩膀高度用力往下劈'); net && net.send({t:'weak'}); }
     else if (ev) {
       net && net.send({t:'g', type:ev.type, dir:ev.dir, s:+ev.strength.toFixed(2)});
+      Feel.play('swing', ev.strength); Feel.buzz(20);   // 劈下去當下就響，不等電腦回覆
       flash(ev.type === 'jab' ? '鑿！' : ev.dir === 'side' ? '橫揮！' : '揮鎬！', `力道 ${Math.round(ev.strength * 100)}%`);
       $('last').textContent = `${ev.type}/${ev.dir}・加速度峰值 ${ev.peakAcc}・角速度峰值 ${ev.peakGyro}`;
     }
@@ -122,12 +126,38 @@
   })();
   $('mode') && ($('mode').onclick = () => {});
   // 測試用：點一下就送一次往下劈（用來確認連線和挖掘，正式玩法還是揮手機）
-  $('tapDig').onclick = () => { net && net.send({t:'g', type:'swing', dir:'down', s:0.8}); flash('揮鎬！', '（按鈕測試）'); if (navigator.vibrate) navigator.vibrate(15); };
+  $('tapDig').onclick = () => { net && net.send({t:'g', type:'swing', dir:'down', s:0.8}); flash('揮鎬！', '（按鈕測試）'); Feel.unlock(); Feel.play('swing', 0.8); Feel.buzz(15); };
+
+  // ---- 靠近礦：像蓋格計數器，越近滴得越快（Android 會跟著輕震）----
+  let prox = -1, lastTick = 0;
+  setInterval(() => { const now = performance.now(); if (!(prox > 0 && prox < 3.5) || dust) return;
+    if (now - lastTick > 140 + prox * 260) { lastTick = now; Feel.play('tick', 1 - prox / 3.5); Feel.buzz(8); } }, 40);
+
+  // ---- 吹灰：挖到比較稀有的礦時，礦上蓋著一層岩灰。5 秒內對手機吹氣（或手指來回擦）吹乾淨，多拿一顆 ----
+  let dust = null;
+  function dustStart(m) {
+    dust = {id:m.id, p:0, t0:performance.now(), last:performance.now(), sent:0, rubX:null, whoosh:0};
+    $('dustOre').textContent = (ORE[m.ore] || '礦') + ' 上面蓋著岩灰，吹乾淨多拿一顆';
+    $('micOn').classList.toggle('hidden', Feel.micOn); $('dustBar').style.width = '0%'; $('dust').classList.remove('hidden');
+  }
+  function dustEnd(ok) {
+    if (!dust) return; net && net.send({t:'blow', id:dust.id, ok});
+    if (ok) { Feel.play('clean'); Feel.buzz([20, 30, 20, 30, 120]); flash('吹乾淨了！', '多拿一顆', true); }
+    dust = null; $('dust').classList.add('hidden');
+  }
+  $('micOn').onclick = async () => { $('micOn').textContent = '開啟中…'; const ok = await Feel.micStart(); $('micOn').textContent = ok ? '麥克風已開' : '麥克風沒開成功：用手指擦'; if (ok) setTimeout(() => $('micOn').classList.add('hidden'), 600); };
+  $('rub').addEventListener('pointermove', e => { if (!dust) return; if (dust.rubX != null) dust.p += Math.min(40, Math.abs(e.clientX - dust.rubX)) / 1400; dust.rubX = e.clientX; });
+  $('rub').addEventListener('pointerup', () => { if (dust) dust.rubX = null; });
+  setInterval(() => { if (!dust) return; const now = performance.now(), dt = (now - dust.last) / 1000; dust.last = now;
+    const r = Feel.micRead(); if (r && r.blowing) { dust.p += dt / 1.1; if (now - dust.whoosh > 160) { dust.whoosh = now; Feel.play('whoosh', dust.p); } }
+    dust.p = Math.min(1, dust.p); $('dustBar').style.width = Math.round(dust.p * 100) + '%';
+    if (now - dust.sent > 100) { dust.sent = now; net && net.send({t:'blowp', id:dust.id, p:+dust.p.toFixed(2)}); }
+    if (dust.p >= 1) dustEnd(true); else if (now - dust.t0 > 5000) dustEnd(false); }, 33);
 
   // ---- 錄一段原始感測傳給電腦（調手勢門檻用）----
   $('rec').onclick = () => { rec = []; rec.t0 = performance.now(); $('rec').textContent = '錄製中…請揮幾下'; };
   function stopRec() { const data = rec; rec = null; $('rec').textContent = '錄 5 秒動作傳到電腦'; for (let i = 0; i < data.length; i += 80) net && net.send({t:'rec', part:i / 80, last:i + 80 >= data.length, d:data.slice(i, i + 80)}); flash('已傳到電腦', `${data.length} 筆感測`); }
 
   // 測試用：讓自動測試直接灌感測資料
-  window.__phone = {get q0() { return q0; }, rel:() => qNow && q0 ? qmul(qinv(q0), qNow) : null, orient:(a, b, g) => { orient = {a, b, g, ok:true}; qNow = quatOf(a, b, g); if (!q0) calibrate(); lastLook = 0; sendLook(performance.now()); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }};
+  window.__phone = {get q0() { return q0; }, rel:() => qNow && q0 ? qmul(qinv(q0), qNow) : null, orient:(a, b, g) => { orient = {a, b, g, ok:true}; qNow = quatOf(a, b, g); if (!q0) calibrate(); lastLook = 0; sendLook(performance.now()); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }, get dust() { return dust; }, get prox() { return prox; }};
 })();

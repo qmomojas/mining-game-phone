@@ -27,6 +27,13 @@
   <div class="controls">
     <div id="stick" class="stick"><div id="knob" class="knob"></div><small>上下＝前進後退・左右＝轉身</small></div>
   </div>
+  <div id="dust" class="dust hidden">
+    <b>對手機吹氣，把礦吹乾淨！</b>
+    <span id="dustOre"></span>
+    <div class="bar"><i id="dustBar"></i></div>
+    <div id="rub" class="rub">沒辦法出聲？用手指在這裡來回擦</div>
+    <button id="micOn" class="chip btn">開麥克風（吹氣）</button>
+  </div>
   <button id="tapDig" class="tapdig">點我挖（測試用）</button>
   <details id="dbg"><summary>感測數值（調手感用）</summary>
     <div class="meters"><div>加速度 <i id="mAcc"></i><em id="vAcc">0</em></div><div>角速度 <i id="mGyro"></i><em id="vGyro">0</em></div></div>
@@ -36,6 +43,7 @@
 </div>
 
 <script src="js/gesture.js"></script>
+<script src="js/feel.js"></script>
 <script src="js/link.js"></script>
 <script src="js/phone.js"></script>
 </body>
