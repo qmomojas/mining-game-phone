@@ -1,4 +1,4 @@
-# 手機手感端對端：劈下去手機會響、會震；靠近礦會滴滴；挖到稀有礦時吹氣（假麥克風播吹氣聲）→ 多拿一顆；
+# 手機手感端對端：揮的時候有破風聲、鎬尖碰到岩面時（電腦回 hit）手機才響、才震；靠近礦會滴滴；挖到稀有礦時吹氣（假麥克風播吹氣聲）→ 多拿一顆；
 # 哼歌不算吹；不開麥克風也能用手指擦。
 # 用法：node dev/server.mjs 8787 & ; python3 tests/feel_e2e.py（用本機伺服器的 dev-dust 產生岩灰）   （會自己產生 /tmp/blow.wav 等測試音檔）
 import asyncio, wave, struct, random, math
@@ -27,6 +27,7 @@ async def session(p, audio, label, use_mic=True, rub=False):
     out = {}
     # 劈一下：手機當下就有聲音＋震動
     await ph.evaluate("__phone.feed(Gesture.synth('swing-down'))"); await ph.wait_for_timeout(600)
+    await scr.evaluate("__game.testHit()"); await ph.wait_for_timeout(300)   # VR：鎬尖碰到岩面時電腦才回 hit，手機那時才響、才震
     out['揮鎬聲音'] = await ph.evaluate("Feel.log.slice()"); out['喇叭'] = await ph.evaluate("Feel.audio"); out['震動'] = await ph.evaluate("JSON.stringify(__vib)")
     out['手機收到的距離'] = await ph.evaluate("__phone.prox")
     # 吹灰
@@ -52,6 +53,6 @@ async def main():
         a = await session(p, '/tmp/blow.wav', '吹氣')
         h = await session(p, '/tmp/hum.wav', '哼歌（不該算）')
         r = await session(p, '/tmp/hum.wav', '不開麥克風、手指擦', use_mic=False, rub=True)
-        ok = a['多拿到'] == 1 and h['多拿到'] == 0 and r['多拿到'] == 1 and 'swing' in a['揮鎬聲音'] and a['喇叭'] == 'running' and a['震動'] != '[]'
+        ok = a['多拿到'] == 1 and h['多拿到'] == 0 and r['多拿到'] == 1 and 'whoosh' in a['揮鎬聲音'] and 'swing' in a['揮鎬聲音'] and a['喇叭'] == 'running' and a['震動'] != '[]'
         print('RESULT', 'PASS' if ok else 'FAIL')
 asyncio.run(main())
