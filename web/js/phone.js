@@ -40,7 +40,9 @@
     if (m.t === 'hit') {
       const ore = ORE[m.ore];
       flash(ore ? `${ore} +${m.n || 1}` : (m.hard ? '太硬了！' : '碎石'), ore ? `背包 ${ore} ${m.total || ''}` : (m.near ? '碎石帶著光…附近有礦' : ''), !!ore);
-      if (ore) { Feel.play('ore', m.ore); Feel.buzz([30, 40, 60, 40, 90]); } else if (m.hard) { Feel.play('hard'); Feel.buzz(80); } else Feel.play('rubble');
+      if (ore) { Feel.play('ore', m.ore); Feel.buzz([30, 40, 60, 40, 90]); }
+      else if (m.prog != null) { Feel.play('crack', m.prog); Feel.buzz([15, 25, 15]); flash(`裂開 ${Math.round(m.prog * 100)}%`, m.s < 0.45 ? '劈快一點，一下裂更多' : `再一下！`, false); }
+      else if (m.hard) { Feel.play('hard'); Feel.buzz(80); } else Feel.play('rubble');
     }
     if (m.t === 'prox') prox = +m.d;
     if (m.t === 'dust') dustStart(m);
@@ -104,8 +106,9 @@
     if (ev && ev.type === 'weak') { flash('再用力一點', '像拿鎬一樣，從肩膀高度用力往下劈'); net && net.send({t:'weak'}); }
     else if (ev) {
       net && net.send({t:'g', type:ev.type, dir:ev.dir, s:+ev.strength.toFixed(2)});
-      Feel.play('swing', ev.strength); Feel.buzz(20);   // 劈下去當下就響，不等電腦回覆
-      flash(ev.type === 'jab' ? '鑿！' : ev.dir === 'side' ? '橫揮！' : '揮鎬！', `力道 ${Math.round(ev.strength * 100)}%`);
+      Feel.play('swing', ev.strength); Feel.buzz(Math.round(15 + 50 * ev.strength));   // 劈下去當下就響，越用力越重、震越久
+      flash(ev.strength > 0.85 ? '重擊！' : ev.strength > 0.45 ? '揮鎬！' : '輕敲', `力道 ${Math.round(ev.strength * 100)}%` + (ev.strength < 0.45 ? '・劈快一點更有力' : ''));
+      $('power').style.setProperty('--v', Math.round(ev.strength * 100) + '%'); $('power').classList.remove('on'); void $('power').offsetWidth; $('power').classList.add('on'); clearTimeout(window.__pwT); window.__pwT = setTimeout(() => $('power').classList.remove('on'), 900);
       $('last').textContent = `${ev.type}/${ev.dir}・加速度峰值 ${ev.peakAcc}・角速度峰值 ${ev.peakGyro}`;
     }
     sendLook(now);

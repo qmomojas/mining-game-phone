@@ -178,3 +178,11 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
 #dust span{font-size:13px;opacity:.8}
 #dust .bar{height:10px;border-radius:5px;background:#1d2535;overflow:hidden}
 #dust .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd678,#fff);transition:width .1s}
+
+/* 打擊感：命中白光、重擊字、礦的裂痕進度環（圍著準星） */
+#hitflash{position:fixed;inset:0;background:radial-gradient(circle,rgba(255,250,230,.9),rgba(255,240,200,.25) 60%,transparent);opacity:0;pointer-events:none;z-index:15}
+#bigHit{position:fixed;left:50%;top:38%;transform:translate(-50%,-50%) scale(.6);font:900 54px/1 system-ui,sans-serif;color:#fff3cf;text-shadow:0 0 18px #ffb347,0 3px 0 #5a3200;opacity:0;pointer-events:none;z-index:16;letter-spacing:4px}
+#bigHit.on{animation:bigHit .55s ease-out}
+@keyframes bigHit{0%{opacity:0;transform:translate(-50%,-50%) scale(1.8)}15%{opacity:1;transform:translate(-50%,-50%) scale(.95)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%) scale(1)}}
+#prog{--p:0;--c:#ffd678;position:fixed;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;background:conic-gradient(var(--c) calc(var(--p)*360deg),rgba(255,255,255,.12) 0);-webkit-mask:radial-gradient(circle,transparent 25px,#000 26px);mask:radial-gradient(circle,transparent 25px,#000 26px);opacity:0;transition:opacity .25s;pointer-events:none;z-index:14}
+#prog.on{opacity:1}

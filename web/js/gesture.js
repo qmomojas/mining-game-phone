@@ -54,7 +54,7 @@
           if (dUp != null && dUp > 0.2) { this.lastSw = null; }
           else if (g.gyro >= o.swingGyro && g.acc >= o.swingAcc) {
             const ax = Math.abs(g.rx), side = Math.max(Math.abs(g.ry), Math.abs(g.rz));
-            ev = {type:'swing', dir: ax >= side ? (g.rx < 0 ? 'down' : 'up') : 'side', strength: Math.min(1, (g.acc - o.swingAcc) / 30 + (g.gyro - o.swingGyro) / 900 + 0.35)};
+            ev = {type:'swing', dir: ax >= side ? (g.rx < 0 ? 'down' : 'up') : 'side', strength: Math.max(0.08, Math.min(1, (g.gyro - 260) / 640))};   // 力道＝揮多快：300°/s≈0.1、600≈0.5、900 以上＝1
             // 收回：劈完把手舉回來是反方向的一揮，1.5 秒內同一個主軸、方向相反 → 不算
             const axis = ax >= side ? 'x' : (Math.abs(g.ry) > Math.abs(g.rz) ? 'y' : 'z'), sign = Math.sign(g['r' + axis]);
             if (dUp != null && dUp < -0.2) { ev.dir = 'down'; this.lastSw = null; }   // 確定是往下劈：一定算

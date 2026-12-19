@@ -26,7 +26,9 @@
   }
   const SFX = {
     // 劈下去的當下（手機自己判定，不等網路）：石頭悶響＋鎬頭「鏗」
-    swing(s = 0.8) { const t = ac.currentTime; noise(t, 0.16, 180, 0.9, 0.9 * (0.6 + s * 0.4), 'lowpass'); noise(t, 0.05, 2600, 1.4, 0.35); tone(t, 1850 + Math.random() * 200, 0.22, 0.22, 'triangle'); tone(t, 2930, 0.12, 0.08, 'sine'); },
+    swing(s = 0.8) { const t = ac.currentTime; noise(t, 0.1 + 0.18 * s, 140 + 80 * s, 0.9, 0.35 + 0.75 * s, 'lowpass'); tone(t, 90 + 50 * s, 0.15 + 0.15 * s, 0.2 + 0.4 * s, 'sine', 40);
+      noise(t, 0.04 + 0.04 * s, 2200 + 1200 * s, 1.4, 0.15 + 0.3 * s); tone(t, 1700 + 400 * s + Math.random() * 150, 0.12 + 0.18 * s, 0.08 + 0.2 * s, 'triangle'); tone(t, 2930, 0.08 + 0.08 * s, 0.03 + 0.07 * s, 'sine'); },
+    crack(p = 0.5) { const t = ac.currentTime + 0.02; for (let i = 0; i < 3; i++) tone(t + i * 0.028, 2600 + p * 1600 + i * 650, 0.06, 0.06, 'square'); noise(t, 0.08, 3500, 2, 0.12); },
     // 挖到礦：亮晶晶的上行音，越稀有越多音
     ore(kind = 1) { const t = ac.currentTime + 0.03, base = [0, 880, 988, 1175, 1319][kind] || 880; for (let i = 0; i < 2 + kind; i++) tone(t + i * 0.07, base * [1, 1.25, 1.5, 2, 2.5, 3][i], 0.35, 0.16, 'sine'); },
     hard() { const t = ac.currentTime; tone(t, 3300, 0.3, 0.18, 'square', 3100); noise(t, 0.08, 4000, 2, 0.25); },

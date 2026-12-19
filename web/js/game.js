@@ -150,6 +150,33 @@
   function snapGlint(o, fwd) { let best = null;
     for (const g of glints) { if (!g.visible) continue; const v = g.position.clone().sub(o), d = v.length(); if (d > 4.6) continue; const ang = v.normalize().angleTo(fwd); if (ang < 0.52 && (!best || ang < best.ang)) best = {ang, d, v, b:g.userData.b}; }
     return best; }
+  // ---- 打擊感 ----
+  const ORE_TOUGH = [0, 1.3, 1.0, 0.8, 0.65];      // 一下的裂痕倍率：銅頁石最脆、虹晶最硬
+  const oreHP = new Map();                          // 每顆礦目前的裂痕（0–1），只存在這台電腦
+  let hitStop = 0, kick = 0, push = 0; const pushDir = new T.Vector3();
+  function impact(p, dir, s, broke) {
+    hitStop = 0.035 + 0.085 * s + (broke ? 0.05 : 0);  // 頓一下：越用力停越久（打到東西的「卡」感）
+    kick = 0.015 + 0.05 * s; push = 0.04 + 0.1 * s; pushDir.copy(dir).normalize();
+    shake = 0.03 + 0.09 * s + (broke ? 0.05 : 0);
+    recoil = -0.3 - 0.45 * s;
+    const fl = $('hitflash'); if (fl && (s > 0.7 || broke)) { fl.style.transition = 'none'; fl.style.opacity = broke ? 0.35 : 0.12 + 0.18 * s; requestAnimationFrame(() => { fl.style.transition = 'opacity .25s'; fl.style.opacity = 0; }); }
+    const big = $('bigHit'); if (big && (s > 0.85 || broke)) { big.textContent = broke ? '碎！' : '重擊！'; big.classList.remove('on'); void big.offsetWidth; big.classList.add('on'); }
+  }
+  // 礦上的裂痕：程序畫一張裂紋貼圖，越裂越大越亮，碎開就消失
+  const crackTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.strokeStyle = '#fff'; g.lineCap = 'round';
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const br = (x, y, a, len, w) => { if (len < 6 || w < 0.6) return; const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len; g.lineWidth = w; g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke(); br(x2, y2, a + (rnd() - 0.5) * 0.9, len * 0.72, w * 0.75); if (rnd() < 0.55) br(x2, y2, a + (rnd() < 0.5 ? 1 : -1) * (0.5 + rnd() * 0.6), len * 0.55, w * 0.6); };
+    for (let i = 0; i < 7; i++) br(64, 64, i / 7 * Math.PI * 2 + rnd() * 0.5, 16 + rnd() * 10, 3.2);
+    const t = new T.CanvasTexture(c); return t; })();
+  const cracks = new Map();
+  function crack(k, p, dir, prog, t, broke) {
+    let sp = cracks.get(k);
+    if (broke) { if (sp) { scene.remove(sp); sp.material.dispose(); cracks.delete(k); } $('prog').classList.remove('on'); return; }
+    if (!sp) { sp = new T.Sprite(new T.SpriteMaterial({map:crackTex, color:ORE[t].hex, transparent:true, depthWrite:false, blending:T.AdditiveBlending})); scene.add(sp); cracks.set(k, sp);
+      if (cracks.size > 6) { const [k0, s0] = cracks.entries().next().value; scene.remove(s0); cracks.delete(k0); } }
+    sp.position.copy(p).addScaledVector(dir, -0.06); sp.scale.setScalar(0.45 + prog * 1.1); sp.material.opacity = 0.35 + prog * 0.65; sp.material.rotation = prog * 0.6;
+    const pr = $('prog'); pr.style.setProperty('--p', prog); pr.style.setProperty('--c', '#' + ORE[t].hex.toString(16).padStart(6, '0')); pr.dataset.v = Math.round(prog * 100) + '%'; pr.classList.add('on'); clearTimeout(pr._t); pr._t = setTimeout(() => pr.classList.remove('on'), 2500);
+  }
   function strike(sw) {
     // 用手機的時候：打擊方向＝揮之前瞄的方向（視角目標），不是揮到一半鏡頭還在回彈的方向
     const aimNow = () => phoneLive() ? new T.Vector3(0, 0, -1).applyEuler(new T.Euler(aim.pitchT, aim.yawT, 0, 'YXZ')) : aimDir();
@@ -161,15 +188,21 @@
     if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0], [-0.7, 0], [0.7, 0]]) {
         e.set(P.pitch + dp, P.yaw + dy, 0); const d = new T.Vector3(0, 0, -1).applyEuler(e), h = W.raycast(o, d, 4.2); if (h && h.p.y > P.pos.y + 0.25 && (!hit || h.t < hit.t)) { hit = h; dir = d; } } }   // 自動對準不要找到地面（地面挖不下去）
     if (!hit) { sfx('woosh'); toast('揮空了：走近岩壁一點', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); return; }
-    const s = Math.max(0.25, sw.s || 0.7);
-    // 揮鎬：範圍大；橫揮：寬；鑿：範圍小但深、力道集中（適合挖礦藏）
-    const R = sw.kind === 'jab' ? 0.85 : sw.dir === 'side' ? 1.35 : 1.2, pw = (sw.kind === 'jab' ? 3.0 : 2.4) * (0.7 + s * 0.5);   // 2026-12-19 調高：原本礦要敲 4–5 下
+    // 力道 s（0.08–1）：手機那邊用揮的角速度算，慢劈 ≈0.2、用力劈 ≈1
+    const s = Math.max(0.08, Math.min(1, sw.s == null ? 0.7 : +sw.s));
     const q2 = v => Math.round(v * 100) / 100, ry = sw.dir === 'side' ? 0.9 : 0.7;
-    // 一般：在打到的岩面往裡挖一團
-    const pts = [hit.p.clone().addScaledVector(dir, sw.kind === 'jab' ? 0.25 : 0.1)];
-    // 打在閃光上：一下就要挖到礦（使用者：「不應該要兩下」）。
-    // 從打到的岩面朝礦心連續挖一條短坑（每 0.9 m 一團，最多 3 團），力道依礦的硬度加強；坑口就在你打的地方，看得到。
-    if (snapB && sw.kind !== 'jab') { const to = new T.Vector3(snapB.x, snapB.y, snapB.z).sub(hit.p), L = to.length(), depth = Math.min(2.6, Math.max(0.1, L - snapB.rad * 0.5));
+    // 打在礦上（閃光）：裂痕累積到 100% 礦才碎開。快劈一下就碎，慢劈要好幾下；越稀有越硬（2026-12-19 使用者：快慢要有不同敲擊進度）
+    let prog = null, broke = false;
+    if (snapB) { const k = blobKey(snapB), dmg = (0.25 + 0.75 * s * s) * ORE_TOUGH[snapB.t];
+      prog = Math.min(1, (oreHP.get(k) || 0) + dmg); broke = prog >= 0.999;
+      if (broke) oreHP.delete(k); else oreHP.set(k, prog);
+      crack(k, hit.p, dir, prog, snapB.t, broke); }
+    // 岩壁：挖掉的大小跟力道成正比（慢劈只敲下一小塊，用力劈一大塊）
+    let R = 0.75 + 0.6 * s, pw = 1.3 + 2.2 * s; if (sw.dir === 'side') R *= 1.1;
+    const pts = [hit.p.clone().addScaledVector(dir, 0.1)];
+    if (snapB && !broke) { R = 0.55; pw = 1.0; }           // 礦還沒碎：只敲下表面一點碎石
+    // 礦碎開：從打到的岩面朝礦心連挖一條短坑（每 0.9 m 一團，最多 3 團），力道依礦的硬度加強；坑口就在你打的地方
+    if (snapB && broke) { R = 1.2; pw = 2.9; const to = new T.Vector3(snapB.x, snapB.y, snapB.z).sub(hit.p), L = to.length(), depth = Math.min(2.6, Math.max(0.1, L - snapB.rad * 0.5));
       if (L > 0.01) { to.normalize(); for (let d = 0.9; d < depth + 0.45 && pts.length < 3; d += 0.9) pts.push(hit.p.clone().addScaledVector(to, Math.min(d, depth))); }
       pwB = 1.4 + W.ORE[snapB.t].hard * 0.6; }
     // 先取到小數第二位再挖：跟伺服器存下來、別人重播的數字一模一樣，大家的礦坑才不會有誤差
@@ -184,28 +217,30 @@
     if (r.solid) tut.dug = true;
     if (snapB && !r.solid && !r.hard) { deadBlobs.add(blobKey(snapB)); glintT = 0; }   // 這顆礦挖不到：馬上換下一個閃光
     window.__strikes = (window.__strikes || 0) + 1; (window.__strikeT = window.__strikeT || []).push([Math.round(performance.now()), sw.kind, sw.dir]); window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined, feet:+P.pos.y.toFixed(2), pts:pts.map(c => +c.y.toFixed(2)), blob:snapB ? [+snapB.y.toFixed(2), +snapB.rad.toFixed(2), +new T.Vector3(snapB.x, snapB.y, snapB.z).distanceTo(P.pos).toFixed(2)] : null};
-    shake = 0.023 + s * 0.03; burst(hit.p, r);
+    impact(hit.p, dir, s, broke);
+    burst(hit.p, r, s);
     let got = 0, gotT = 0;
     for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.ceil(bagCells[t] / 2) - bag[t]; /* 挖到一點礦就算一顆，不用敲兩下才進背包 */ if (n > 0) { bag[t] += n; got += n; gotT = t; } }
     const [near, nt] = W.oreProx(hit.p.x, hit.p.y, hit.p.z);
-    if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); tut.ore = true; }
-    // 比較稀有的礦（翠晶以上）上面蓋著岩灰：手機吹氣吹乾淨多拿一顆
-    if (got && gotT >= 2 && phoneLive() && !dust) startDust(gotT);
+    sfx('hit', s);
+    if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); tut.ore = true;
+      if (gotT >= 2 && phoneLive() && !dust) startDust(gotT); }   // 比較稀有的礦（翠晶以上）上面蓋著岩灰：手機吹氣吹乾淨多拿一顆
+    else if (prog != null && !broke) { sfx('crack', prog); toast(`${ORE[snapB.t].name}・裂開 ${Math.round(prog * 100)}%${s < 0.45 ? '（劈快一點，一下裂更多）' : ''}`, ORE[snapB.t].hex); }
     else if (r.hard) { toast('底岩，挖不動', 0x8fa6c4); sfx('clank'); }
     else if (!r.solid) { toast('地面挖不下去：往前面的岩壁挖', 0x8fa6c4); sfx('clank'); }
-    else { sfx('hit'); if (near < 2.5 && !hinted) { hinted = true; toast('碎石帶著光…附近有礦', ORE[nt].hex); } }
-    net && net.send({t:'hit', ore:gotT, n:got, total:gotT ? bag[gotT] : 0, hard:!!r.hard && !r.solid, near:near < 2.5});
+    else if (near < 2.5 && !hinted) { hinted = true; toast('碎石帶著光…附近有礦', ORE[nt].hex); }
+    net && net.send({t:'hit', ore:gotT, n:got, total:gotT ? bag[gotT] : 0, hard:!!r.hard && !r.solid, near:near < 2.5, s:+s.toFixed(2), prog:prog == null ? undefined : +prog.toFixed(2), oreT:snapB ? snapB.t : 0});
   }
   // Short strokes of hot sparks, a handful of falling chips and an ore flash.
   const bits=[], bitMesh=new T.InstancedMesh(new T.OctahedronGeometry(1),new T.MeshBasicMaterial(),48);
   bitMesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(48*3),3);
   bitMesh.count=0;bitMesh.frustumCulled=false;scene.add(bitMesh);
-  function burst(p,r){
+  function burst(p,r,s=0.7){
     const ore=r.mined.findIndex((v,i)=>i&&v), dir=aimDir();
-    for(let i=0;i<(ore>0?21:14);i++){
+    for(let i=0;i<Math.round((ore>0?21:14)*(0.5+s*0.9));i++){
       const spark=i>=4,flash=ore>0&&i===4;
       const v=new T.Vector3(Math.random()-.5,Math.random()-.27,Math.random()-.5)
-        .multiplyScalar(spark?8:4).addScaledVector(dir,-1.9);
+        .multiplyScalar((spark?8:4)*(0.6+s*0.7)).addScaledVector(dir,-1.9);
       const life=flash?.12:spark?.14+Math.random()*.15:.53;
       const color=flash?0xfff8d2:spark?(i%2?0xffaf35:0xffdf74):0x574838;
       bits.push({p:p.clone().addScaledVector(dir,-.05),v,spark,flash,life,color:new T.Color(color)});
@@ -232,9 +267,15 @@
 
   // ---- 音效（WebAudio 合成，不用音檔）----
   let ac = null; const audio = () => ac || (ac = new (window.AudioContext || window.webkitAudioContext)());
-  function sfx(kind) { try { const a = audio(), t = a.currentTime, g = a.createGain(); g.connect(a.destination);
-    if (kind === 'hit' || kind === 'clank') { const b = a.createBufferSource(), buf = a.createBuffer(1, a.sampleRate * 0.2, a.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, kind === 'clank' ? 1 : 3);
-      const f = a.createBiquadFilter(); f.type = kind === 'clank' ? 'bandpass' : 'lowpass'; f.frequency.value = kind === 'clank' ? 2400 : 700; b.buffer = buf; b.connect(f); f.connect(g); g.gain.setValueAtTime(0.5, t); b.start(); }
+  function sfx(kind, v = 0.7) { try { const a = audio(), t = a.currentTime, g = a.createGain(); g.connect(a.destination);
+    if (kind === 'hit') {   // 命中：低頻悶響（越用力越重越長）＋石頭碎裂的高頻
+      const o = a.createOscillator(), og = a.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(120 + 60 * v, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.18 + 0.12 * v); o.connect(og); og.connect(a.destination);
+      og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.25 + 0.55 * v, t + 0.005); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.25 + 0.15 * v); o.start(t); o.stop(t + 0.45);
+      const b = a.createBufferSource(), n = Math.floor(a.sampleRate * (0.12 + 0.2 * v)), buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.5);
+      const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400 + 1600 * v; f.Q.value = 0.8; b.buffer = buf; b.connect(f); f.connect(g); g.gain.setValueAtTime(0.25 + 0.4 * v, t); b.start(t); return; }
+    if (kind === 'crack') { for (let i = 0; i < 3; i++) { const o = a.createOscillator(), og = a.createGain(); o.type = 'square'; o.frequency.value = 2600 + v * 1800 + i * 700; o.connect(og); og.connect(a.destination); og.gain.setValueAtTime(0.0001, t + i * 0.03); og.gain.exponentialRampToValueAtTime(0.05, t + i * 0.03 + 0.003); og.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.03 + 0.08); o.start(t + i * 0.03); o.stop(t + i * 0.03 + 0.1); } return; }
+    if (kind === 'clank') { const b = a.createBufferSource(), buf = a.createBuffer(1, a.sampleRate * 0.2, a.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, kind === 'clank' ? 1 : 3);
+      const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2400; b.buffer = buf; b.connect(f); f.connect(g); g.gain.setValueAtTime(0.5, t); b.start(); }
     else if (kind === 'ore') { for (const [fq, dl] of [[880, 0], [1320, 0.06], [1760, 0.12]]) { const o = a.createOscillator(), og = a.createGain(); o.type = 'triangle'; o.frequency.value = fq; o.connect(og); og.connect(a.destination); og.gain.setValueAtTime(0.0001, t + dl); og.gain.exponentialRampToValueAtTime(0.18, t + dl + 0.01); og.gain.exponentialRampToValueAtTime(0.0001, t + dl + 0.5); o.start(t + dl); o.stop(t + dl + 0.6); } }
     else if (kind === 'woosh') { const o = a.createOscillator(); o.frequency.setValueAtTime(320, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.2); o.connect(g); g.gain.setValueAtTime(0.06, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22); o.start(); o.stop(t + 0.25); }
   } catch (e) {} }
@@ -265,7 +306,7 @@
     else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
     else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
-      if (phoneLive()) { recoil = -0.35 - s * 0.25; strike({kind, dir, s}); startHold(performance.now()); aim.holdUntil = Math.max(aim.holdUntil || 0, performance.now() + 200); aim.armed = true; /* 真的揮了：鎖視角到手舉回來 */ }
+      if (phoneLive()) { strike({kind, dir, s}); startHold(performance.now()); aim.holdUntil = Math.max(aim.holdUntil || 0, performance.now() + 200); aim.armed = true; /* 真的揮了：鎖視角到手舉回來 */ }
       else if (startSwing(kind, dir, s)) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
     else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.turn = c(m.x); P.strafe = 0; /* 搖桿左右＝轉向，不橫移 */ } else { P.move = c(m.f); P.strafe = 0; } }
@@ -387,12 +428,14 @@
     const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
     if (!W) { renderer.render(scene, cam); if (fixedT === null) requestAnimationFrame(frame); return; }
     if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
-    stepAim(dt); physics(dt); W.stream(P.pos, 2);
-    shake *= Math.pow(0.002, dt);
+    // 頓幀：命中瞬間世界幾乎停住一下（鏡頭照樣震），打到硬東西的「卡」感
+    const sdt = hitStop > 0 ? dt * 0.06 : dt; hitStop = Math.max(0, hitStop - dt);
+    stepAim(dt); physics(sdt); W.stream(P.pos, 2);
+    shake *= Math.pow(0.002, dt); kick *= Math.pow(0.0008, dt); push *= Math.pow(0.0004, dt);
     eyeY = eyeY === null ? P.pos.y : eyeY + (P.pos.y - eyeY) * Math.min(1, dt * 14);
-    cam.position.set(P.pos.x + (Math.random() - 0.5) * shake, eyeY + EYE + (Math.random() - 0.5) * shake, P.pos.z);
-    cam.rotation.set(0, 0, 0); cam.rotateY(P.yaw); cam.rotateX(P.pitch);
-    animPick(dt, clock); stepBits(dt);
+    cam.position.set(P.pos.x + (Math.random() - 0.5) * shake, eyeY + EYE + (Math.random() - 0.5) * shake, P.pos.z).addScaledVector(pushDir, push);   // 命中時鏡頭往前一頓
+    cam.rotation.set(0, 0, 0); cam.rotateY(P.yaw); cam.rotateX(P.pitch - kick);   // 往下點一下頭
+    animPick(sdt, clock); stepBits(sdt);
     // 孢子：在玩家周圍 9 公尺的盒子裡飄，超出就換到另一邊
     for (let i = 0; i < SPORES; i++) { const s = sporeSeed[i], o = i * 3;
       let x = sporeP[o], y = sporeP[o + 1], z = sporeP[o + 2];
