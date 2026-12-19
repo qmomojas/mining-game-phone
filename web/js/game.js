@@ -74,9 +74,15 @@
   let recoil = 0;
   const phoneLive = () => performance.now() - aim.at < 1500;
   const DZ = 0.6;   // 手機左右偏 ±34° 內：畫面直接跟著轉；超過就持續往那邊轉（可以轉一整圈）
+  // 手機停在底部時不一定有新訊息（只有每 0.5 秒心跳），所以「還沒舉回來」要每一格自己判斷
+  function holding(now) {
+    if (now < (aim.holdUntil || 0)) return true;
+    if (aim.preQ && aim.armed && now - aim.holdStart < 1600 && 2 * Math.acos(Math.min(1, Math.abs(aim.tq.dot(aim.preQ)))) > 0.6) return true;
+    aim.preQ = null; aim.armed = false; return false;
+  }
   function stepAim(dt) {
     if (!phoneLive()) return;
-    aim.frozen = performance.now() < (aim.holdUntil || 0);
+    aim.frozen = holding(performance.now());
     aim.q.slerp(aim.tq, 1 - Math.exp(-dt * 22));
     if (!aim.frozen) {
       const f = new T.Vector3(0, 0, -1).applyQuaternion(aim.q), yaw = Math.atan2(-f.x, -f.z), pitch = Math.asin(Math.max(-1, Math.min(1, f.y)));
@@ -209,7 +215,7 @@
     else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
     else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
-      if (phoneLive()) { recoil = -0.35 - s * 0.25; strike({kind, dir, s}); }
+      if (phoneLive()) { recoil = -0.35 - s * 0.25; strike({kind, dir, s}); if (aim.preQ) aim.armed = true; /* 真的揮了：鎖視角到手舉回來 */ }
       else if (startSwing(kind, dir, s)) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
     else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.turn = c(m.x); P.strafe = 0; /* 搖桿左右＝轉向，不橫移 */ } else { P.move = c(m.f); P.strafe = 0; } }
@@ -219,8 +225,12 @@
       if (!phoneLive()) { aim.base = aim.yawT = P.yaw; aim.pitchT = P.pitch; }
       const nq = new T.Quaternion(m.q[0], m.q[1], m.q[2], m.q[3]).normalize(), now = performance.now(), dtq = Math.max(0.016, (now - aim.at) / 1000);
       const speed = 2 * Math.acos(Math.min(1, Math.abs(nq.dot(aim.tq)))) / dtq;   // 手機轉動角速度（rad/s）
-      if (m.f || speed > 1.6) aim.holdUntil = now + 320;                           // 揮鎬、收回這種快動作：視角不跟（礦鎬照樣跟）
-      aim.frozen = now < (aim.holdUntil || 0);
+      // 揮鎬、收回這種快動作：視角不跟（礦鎬照樣跟）。
+      // 使用者實拍（2026-12-19）：從頭旁邊劈到膝蓋、停一下再舉回來，手機會往下指好一陣子；
+      // 所以要一直鎖到手機回到揮之前的方向附近（35° 內）才放開，最多 1.6 秒，畫面不會跟著看地板。
+      const held = now < (aim.holdUntil || 0);
+      if (m.f || speed > 1.6) { if (!held) { aim.preQ = aim.tq.clone(); aim.holdStart = now; aim.armed = false; } aim.holdUntil = now + 320; }
+      aim.frozen = holding(now);
       aim.tq.copy(nq); aim.at = now; lookTarget = null; }
     else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
   }
@@ -371,5 +381,5 @@
   }
   requestAnimationFrame(frame);
   // 測試用
-  window.__game = {P, glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+  window.__game = {P, aim, glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();

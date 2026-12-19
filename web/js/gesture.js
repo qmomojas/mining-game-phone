@@ -54,6 +54,13 @@
       }
       // 差一點：有揮的樣子但力道不夠，回報 weak，讓玩家知道要更用力（不會挖）
       else if (p.gyro >= o.swingGyro * 0.6 && p.acc >= o.swingAcc * 0.65) ev = {type:'weak', dir:'down', strength:0};
+      // 收回：劈下去之後把手舉回來，是反方向的一揮。使用者實拍是坐著從頭旁邊劈到膝蓋、立刻舉回，
+      // 舉回那下不能再算一次挖。條件：上一下揮完 900ms 內、同一個主軸、方向相反 → 忽略。
+      if (ev && ev.type === 'swing') {
+        const axis = Math.abs(p.rx) >= Math.max(Math.abs(p.ry), Math.abs(p.rz)) ? 'x' : (Math.abs(p.ry) > Math.abs(p.rz) ? 'y' : 'z'), sign = Math.sign(p['r' + axis]);
+        if (this.lastSw && s.t - this.lastSw.t < 900 && this.lastSw.axis === axis && this.lastSw.sign !== sign) { this.lastSw = null; return null; }
+        this.lastSw = {t:s.t, axis, sign};
+      }
       if (ev) { ev.t = s.t; ev.peakAcc = +p.acc.toFixed(1); ev.peakGyro = Math.round(p.gyro); if (ev.type !== 'weak') this.last = s.t; }
       return ev;
     }
@@ -65,6 +72,10 @@
     add(20, () => ({}));
     if (kind === 'swing-down') add(14, u => { const b = Math.sin(u * Math.PI); return {rx:-620 * b * strength, ay:9.81 + 26 * b * strength * Math.sin(u * Math.PI * 2 + 0.3), az:18 * b * strength}; });
     if (kind === 'swing-side') add(14, u => { const b = Math.sin(u * Math.PI); return {rz:560 * b * strength, ax:24 * b * strength}; });
+    if (kind === 'chop-return') {   // 使用者實拍：劈下去、底部停一下、舉回來（整套約 1.2 秒）
+      add(14, u => { const b = Math.sin(u * Math.PI); return {rx:-620 * b * strength, ay:9.81 + 26 * b * strength * Math.sin(u * Math.PI * 2 + 0.3), az:18 * b * strength}; });
+      add(Math.round(hz * 0.3), () => ({}));
+      add(16, u => { const b = Math.sin(u * Math.PI); return {rx:480 * b * strength, ay:9.81 - 18 * b * strength, az:-14 * b * strength}; }); }
     if (kind === 'jab') add(8, u => { const b = Math.sin(u * Math.PI); return {az:-22 * b * strength, rx:40 * b}; });
     if (kind === 'wobble') add(90, u => ({rx:Math.sin(u * 40) * 120, ax:Math.sin(u * 33) * 5}));
     if (kind === 'walk') add(120, u => ({ay:9.81 + Math.sin(u * 50) * 3, rx:Math.sin(u * 50) * 40}));
