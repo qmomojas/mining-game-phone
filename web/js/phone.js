@@ -88,9 +88,10 @@
     const a = e.accelerationIncludingGravity || {}, r = e.rotationRate || {}, now = e.__t != null ? e.__t : performance.now();
     if (a.x == null) return;
     if (!motionSeen) { motionSeen = true; $('motionWarn').classList.add('hidden'); }
-    const s = {t:now, ax:a.x, ay:a.y, az:a.z, rx:r.beta || 0, ry:r.gamma || 0, rz:r.alpha || 0};
+    const lin = e.acceleration && e.acceleration.x != null ? e.acceleration : null, s = {t:now, ax:a.x, ay:a.y, az:a.z, rx:r.beta || 0, ry:r.gamma || 0, rz:r.alpha || 0};
+    if (lin) { s.lx = lin.x; s.ly = lin.y; s.lz = lin.z; }   // 手機直接給不含重力的加速度：比自己濾準
     if (rec) { rec.push([Math.round(now - rec.t0), +s.ax.toFixed(2), +s.ay.toFixed(2), +s.az.toFixed(2), Math.round(s.rx), Math.round(s.ry), Math.round(s.rz)]); if (now - rec.t0 > 5000) stopRec(); }
-    const gyro = Math.hypot(s.rx, s.ry, s.rz); if (gyro > 140) freezeUntil = now + 260;
+    const gyro = Math.hypot(s.rx, s.ry, s.rz); if (gyro > 250) freezeUntil = now + 200;   // 只有揮鎬這種快動作才鎖視角；轉手機看四周通常 < 200°/s
     const ev = det.push(s);
     // 數值面板
     const la = Math.abs(Math.hypot(s.ax, s.ay, s.az) - 9.81); accMax = Math.max(accMax * 0.96, la); gyroMax = Math.max(gyroMax * 0.96, gyro);

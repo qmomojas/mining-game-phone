@@ -74,23 +74,42 @@
   let recoil = 0;
   const phoneLive = () => performance.now() - aim.at < 1500;
   const DZ = 0.6;   // 手機左右偏 ±34° 內：畫面直接跟著轉；超過就持續往那邊轉（可以轉一整圈）
-  // 手機停在底部時不一定有新訊息（只有每 0.5 秒心跳），所以「還沒舉回來」要每一格自己判斷
+  // 視角鎖：只在「真的在揮鎬」時鎖。判斷交給手機（它直接讀陀螺儀，>250°/s 才算揮；看四周轉不到這麼快）。
+  // 以前用螢幕這邊收到訊息的間隔算速度：網路一抖，兩包同時到，速度就被算得超大，連慢慢抬頭看都會被鎖住 → 上下看很卡。
+  // 手機旗標到螢幕會晚一點，所以鎖的時候把視角退回 0.15 秒前（揮之前）的方向。
+  const hist = [];   // 最近 0.5 秒的視角目標 {t, base, yawT, pitchT, q}
+  function startHold(now) {
+    if (aim.holdOn) return;
+    aim.holdOn = true; aim.holdStart = now; aim.armed = false;
+    // 劈之前通常會先往後舉一下（影片裡的動作），那段不夠快、不會觸發鎖定，視角已經被帶著往上了。
+    // 所以往回找「揮之前手是穩的」那一刻：0.12 秒前往回找，第一個轉速 < 30°/s 的時間點；找不到就用最舊的（0.5 秒前）。
+    let h = null;
+    for (let i = hist.length - 1; i > 0; i--) { if (now - hist[i].t < 120) continue;
+      const a = hist[i], b = hist[i - 1], w = 2 * Math.acos(Math.min(1, Math.abs(a.q.dot(b.q)))) / Math.max(0.008, (a.t - b.t) / 1000);
+      if (w < 0.5) { h = a; break; } }
+    if (!h) h = hist[0];
+    if (h) { aim.base = h.base; aim.yawT = h.yawT; aim.pitchT = h.pitchT; aim.preQ = h.q.clone(); } else aim.preQ = aim.tq.clone();
+  }
   function holding(now) {
+    if (!aim.holdOn) return false;
     if (now < (aim.holdUntil || 0)) return true;
-    if (aim.preQ && aim.armed && now - aim.holdStart < 1600 && 2 * Math.acos(Math.min(1, Math.abs(aim.tq.dot(aim.preQ)))) > 0.6) return true;
-    aim.preQ = null; aim.armed = false; return false;
+    // 真的揮了（收到手勢）：手機往下指著停住時也不跟，等舉回揮之前的方向附近（35° 內）才放開，最多 1.6 秒
+    if (aim.armed && aim.preQ && now - aim.holdStart < 1600 && 2 * Math.acos(Math.min(1, Math.abs(aim.tq.dot(aim.preQ)))) > 0.6) return true;
+    aim.holdOn = false; aim.armed = false; aim.preQ = null; hist.length = 0; return false;
   }
   function stepAim(dt) {
     if (!phoneLive()) return;
-    aim.frozen = holding(performance.now());
-    aim.q.slerp(aim.tq, 1 - Math.exp(-dt * 22));
+    const now = performance.now();
+    aim.frozen = holding(now);
+    aim.q.slerp(aim.tq, 1 - Math.exp(-dt * 45));
     if (!aim.frozen) {
       const f = new T.Vector3(0, 0, -1).applyQuaternion(aim.q), yaw = Math.atan2(-f.x, -f.z), pitch = Math.asin(Math.max(-1, Math.min(1, f.y)));
       const inside = Math.max(-DZ, Math.min(DZ, yaw)), over = yaw - inside;
       aim.base += over * 2.2 * dt;
       aim.yawT = aim.base + inside; aim.pitchT = Math.max(-1.1, Math.min(1.1, pitch));
+      hist.push({t:now, base:aim.base, yawT:aim.yawT, pitchT:aim.pitchT, q:aim.tq.clone()}); while (hist.length && now - hist[0].t > 700) hist.shift();
     }
-    const k = 1 - Math.exp(-dt * 14);
+    const k = 1 - Math.exp(-dt * 35);
     let dy = aim.yawT - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (aim.pitchT - P.pitch) * k;
   }
   function animPick(dt, t) {
@@ -124,10 +143,12 @@
   let shake = 0, hinted = false, eyeY = null;
   function aimDir() { return new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); }
   function strike(sw) {
-    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimDir(), 4.4), dir = aimDir(), snapB = null, pwB = 1;
-    // 吸附礦的閃光：準星附近（20° 內）、伸手可及（4.6 m）的閃光優先，手機揮鎬很難精準瞄準
-    { const fwd = aimDir(); let best = null;
-      for (const g of glints) { if (!g.visible) continue; const v = g.position.clone().sub(o), d = v.length(); if (d > 4.6) continue; const ang = v.normalize().angleTo(fwd); if (ang < 0.35 && (!best || ang < best.ang)) best = {ang, d, v, b:g.userData.b}; }
+    // 用手機的時候：打擊方向＝揮之前瞄的方向（視角目標），不是揮到一半鏡頭還在回彈的方向
+    const aimNow = () => phoneLive() ? new T.Vector3(0, 0, -1).applyEuler(new T.Euler(aim.pitchT, aim.yawT, 0, 'YXZ')) : aimDir();
+    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimNow(), 4.4), dir = aimNow(), snapB = null, pwB = 1;
+    // 吸附礦的閃光：準星附近（30° 內）、伸手可及（4.6 m）的閃光優先，手機揮鎬很難精準瞄準
+    { const fwd = aimNow(); let best = null;
+      for (const g of glints) { if (!g.visible) continue; const v = g.position.clone().sub(o), d = v.length(); if (d > 4.6) continue; const ang = v.normalize().angleTo(fwd); if (ang < 0.52 && (!best || ang < best.ang)) best = {ang, d, v, b:g.userData.b}; }
       if (best) { const h = W.raycast(o, best.v, best.d + 0.6); if (h) { hit = h; dir = best.v; snapB = best.b; } } }
     // 自動對準：準星沒對到岩壁時，往附近小範圍找最近的岩面（手機揮鎬時很難精準瞄準）
     if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0], [-0.7, 0], [0.7, 0]]) {
@@ -150,7 +171,7 @@
       if (ri.solid) shareCarve(c, q2(R), pwF, ry, ri.mined);
       r.solid += ri.solid; r.hard += ri.hard; ri.mined.forEach((v, t) => r.mined[t] += v); });
     if (r.solid) tut.dug = true;
-    window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined};
+    window.__strikes = (window.__strikes || 0) + 1; (window.__strikeT = window.__strikeT || []).push([Math.round(performance.now()), sw.kind, sw.dir]); window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined};
     shake = 0.023 + s * 0.03; burst(hit.p, r);
     let got = 0, gotT = 0;
     for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.ceil(bagCells[t] / 2) - bag[t]; /* 挖到一點礦就算一顆，不用敲兩下才進背包 */ if (n > 0) { bag[t] += n; got += n; gotT = t; } }
@@ -225,7 +246,7 @@
     else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
     else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
-      if (phoneLive()) { recoil = -0.35 - s * 0.25; strike({kind, dir, s}); if (aim.preQ) aim.armed = true; /* 真的揮了：鎖視角到手舉回來 */ }
+      if (phoneLive()) { recoil = -0.35 - s * 0.25; strike({kind, dir, s}); startHold(performance.now()); aim.holdUntil = Math.max(aim.holdUntil || 0, performance.now() + 200); aim.armed = true; /* 真的揮了：鎖視角到手舉回來 */ }
       else if (startSwing(kind, dir, s)) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
     else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.turn = c(m.x); P.strafe = 0; /* 搖桿左右＝轉向，不橫移 */ } else { P.move = c(m.f); P.strafe = 0; } }
@@ -234,12 +255,7 @@
     else if (m.t === 'q' && Array.isArray(m.q) && m.q.length === 4 && m.q.every(Number.isFinite)) {
       if (!phoneLive()) { aim.base = aim.yawT = P.yaw; aim.pitchT = P.pitch; }
       const nq = new T.Quaternion(m.q[0], m.q[1], m.q[2], m.q[3]).normalize(), now = performance.now(), dtq = Math.max(0.016, (now - aim.at) / 1000);
-      const speed = 2 * Math.acos(Math.min(1, Math.abs(nq.dot(aim.tq)))) / dtq;   // 手機轉動角速度（rad/s）
-      // 揮鎬、收回這種快動作：視角不跟（礦鎬照樣跟）。
-      // 使用者實拍（2026-12-19）：從頭旁邊劈到膝蓋、停一下再舉回來，手機會往下指好一陣子；
-      // 所以要一直鎖到手機回到揮之前的方向附近（35° 內）才放開，最多 1.6 秒，畫面不會跟著看地板。
-      const held = now < (aim.holdUntil || 0);
-      if (m.f || speed > 1.6) { if (!held) { aim.preQ = aim.tq.clone(); aim.holdStart = now; aim.armed = false; } aim.holdUntil = now + 320; }
+      if (m.f) { startHold(now); aim.holdUntil = now + 200; }
       aim.frozen = holding(now);
       aim.tq.copy(nq); aim.at = now; lookTarget = null; }
     else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
