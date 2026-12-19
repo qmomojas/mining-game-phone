@@ -1,0 +1,18 @@
+// node tests/gesture.test.mjs
+import {createRequire} from 'module'; const require = createRequire(import.meta.url);
+const {GestureDetector, synth} = require('../web/js/gesture.js');
+let fail = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
+const run = (samples) => { const d = new GestureDetector(), ev = []; for (const s of samples) { const e = d.push(s); if (e) ev.push(e); } return ev; };
+let e = run(synth('swing-down')); ok(e.length === 1 && e[0].type === 'swing' && e[0].dir === 'down', 'swing down -> 1 swing/down ' + JSON.stringify(e));
+e = run(synth('swing-side')); ok(e.length === 1 && e[0].type === 'swing' && e[0].dir === 'side', 'swing side -> 1 swing/side ' + JSON.stringify(e));
+e = run(synth('jab')); ok(e.length === 1 && e[0].type === 'jab', 'jab -> 1 jab ' + JSON.stringify(e));
+e = run(synth('wobble')); ok(e.length === 0, 'wobbling the phone -> nothing ' + JSON.stringify(e));
+e = run(synth('walk')); ok(e.length === 0, 'walking with phone -> nothing');
+const weak = run(synth('swing-down', 0, 60, 0.6))[0], strong = run(synth('swing-down', 0, 60, 1.3))[0];
+ok(weak && strong && strong.strength > weak.strength, 'harder swing -> more strength ' + (weak && weak.strength.toFixed(2)) + ' < ' + (strong && strong.strength.toFixed(2)));
+// 連揮三下（每下間隔 500ms）要算三下
+let seq = []; for (let i = 0; i < 3; i++) seq = seq.concat(synth('swing-down', i * 900));
+ok(run(seq).length === 3, 'three swings -> 3 events');
+// 30Hz 低取樣也要抓得到
+ok(run(synth('swing-down', 0, 30)).length === 1, 'swing at 30Hz sampling');
+process.exit(fail ? 1 : 0);

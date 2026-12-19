@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>脈衝鎬・深層礦脈</title>
+<link rel="stylesheet" href="css/screen.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div id="tl"><div class="depth" id="depth">深度 0 m</div><div class="title">深層礦脈</div><div class="sub" id="sub">用手機對著螢幕揮鎬</div></div>
+  <div id="tr"><div id="link" class="chip">手機未連線</div><div id="bag"></div></div>
+  <div id="cross"></div>
+  <div id="toast"></div>
+  <div id="hint">手機：揮下去＝挖・直直戳＝鑿・按住畫面＝前進</div>
+</div>
+<div id="pair">
+  <div class="card">
+    <div class="brand">脈衝鎬<small>PHONE PICKAXE</small></div>
+    <div class="qrwrap"><div id="qr"></div></div>
+    <div class="steps">
+      <p>1. 手機相機掃 QR code，或打開 <b id="url"></b></p>
+      <p>2. 房間碼 <b id="code" class="code"></b></p>
+      <p>3. 手機按「開始」，允許動作感測</p>
+    </div>
+    <button id="kb">先用鍵盤滑鼠玩</button>
+    <p class="fine">鍵盤：WASD 走・滑鼠看・左鍵揮鎬・右鍵鑿・空白鍵跳</p>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/MarchingCubes.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="js/link.js"></script>
+<script src="js/world.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

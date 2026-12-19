@@ -1,0 +1,184 @@
+// 電腦螢幕端：第一人稱礦坑。手機是礦鎬（WebSocket 收手勢），也可以用鍵盤滑鼠玩。
+(() => {
+  const T = THREE, $ = id => document.getElementById(id);
+  // ---- 畫面 ----
+  const renderer = new T.WebGLRenderer({canvas:$('c'), antialias:true, powerPreference:'high-performance'});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75)); renderer.setSize(innerWidth, innerHeight);
+  renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+  const scene = new T.Scene(), FOG = new T.Color(0x040814);
+  scene.background = FOG; scene.fog = new T.FogExp2(FOG, 0.03);
+  const cam = new T.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 160); scene.add(cam);
+  scene.add(new T.HemisphereLight(0x8090d0, 0x1a1c30, 0.8));
+  const headlamp = new T.SpotLight(0xe6f2ff, 1.4, 26, 0.62, 0.6, 1.6); headlamp.position.set(0.25, 0.1, 0.1); cam.add(headlamp); cam.add(headlamp.target); headlamp.target.position.set(0, -0.2, -5);
+  const fill = new T.PointLight(0x6fd9ff, 0.35, 9, 2); fill.position.set(0, 0.3, -2.5); cam.add(fill);
+  let composer = null, bloom = null;
+  if (T.EffectComposer && T.UnrealBloomPass) {
+    composer = new T.EffectComposer(renderer); composer.addPass(new T.RenderPass(scene, cam));
+    bloom = new T.UnrealBloomPass(new T.Vector2(innerWidth / 2, innerHeight / 2), 0.75, 0.5, 0.78); composer.addPass(bloom);
+  }
+  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); composer && composer.setSize(innerWidth, innerHeight); });
+
+  // ---- 世界 ----
+  const W = MineWorld.makeWorld(scene, {seed:1});
+  const ORE = W.ORE;
+  // 漂浮孢子（跟著玩家，營造生物發光的空氣感）
+  const SPORES = 420, sporeG = new T.BufferGeometry(), sporeP = new Float32Array(SPORES * 3), sporeC = new Float32Array(SPORES * 3), sporeSeed = new Float32Array(SPORES);
+  for (let i = 0; i < SPORES; i++) { sporeSeed[i] = Math.random() * 100; const c = new T.Color([0x3ef2d0, 0x8ab4ff, 0xff4fd8][i % 3]); sporeC.set([c.r, c.g, c.b], i * 3); }
+  sporeG.setAttribute('position', new T.BufferAttribute(sporeP, 3)); sporeG.setAttribute('color', new T.BufferAttribute(sporeC, 3));
+  const dot = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'), g = x.createRadialGradient(16, 16, 0, 16, 16, 16); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,.5)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 32, 32); return new T.CanvasTexture(c); })();
+  const spores = new T.Points(sporeG, new T.PointsMaterial({size:0.07, map:dot, vertexColors:true, transparent:true, opacity:0.7, depthWrite:false, blending:T.AdditiveBlending}));
+  spores.frustumCulled = false; scene.add(spores);
+
+  // ---- 玩家 ----
+  const P = {pos:new T.Vector3(0, 0.05, 6), vel:new T.Vector3(), yaw:Math.PI, pitch:-0.05, ground:false, move:0, keys:{}};
+  const EYE = 1.62, RAD = 0.32;
+  const solidAt = (x, y, z) => W.sample(x, y, z) > 0.02;
+  function bodyHit(x, y, z) { for (const h of [0.35, 0.95, 1.55]) for (const [dx, dz] of [[0,0],[RAD,0],[-RAD,0],[0,RAD],[0,-RAD]]) if (solidAt(x + dx, y + h, z + dz)) return true; return false; }
+  function physics(dt) {
+    const fwd = new T.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)), right = new T.Vector3(-fwd.z, 0, fwd.x);
+    const k = P.keys, mv = new T.Vector3();
+    mv.addScaledVector(fwd, (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + P.move).addScaledVector(right, (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0));
+    if (mv.lengthSq() > 1) mv.normalize();
+    const sp = 4.2;
+    for (const ax of ['x', 'z']) { const step = mv[ax] * sp * dt; if (!step) continue; const nx = P.pos.x + (ax === 'x' ? step : 0), nz = P.pos.z + (ax === 'z' ? step : 0);
+      if (!bodyHit(nx, P.pos.y, nz)) { P.pos.x = nx; P.pos.z = nz; }
+      else if (P.ground && !bodyHit(nx, P.pos.y + 0.45, nz)) { P.pos.x = nx; P.pos.z = nz; P.pos.y += 0.45; } }   // 爬上小台階
+    P.vel.y -= 22 * dt; if (k.Space && P.ground) { P.vel.y = 6.5; P.ground = false; }
+    let ny = P.pos.y + P.vel.y * dt; P.ground = false;
+    if (P.vel.y <= 0) { // 落地：腳底進到岩石就往上推出來
+      if (solidAt(P.pos.x, ny, P.pos.z)) { let up = 0; while (up < 1.2 && solidAt(P.pos.x, ny + up, P.pos.z)) up += 0.04; ny += up; P.vel.y = 0; P.ground = true; }
+    } else if (solidAt(P.pos.x, ny + 1.75, P.pos.z)) { P.vel.y = 0; ny = P.pos.y; }
+    P.pos.y = Math.max(W.YB + 1, ny);
+  }
+
+  // ---- 第一人稱礦鎬（脈衝鎬：深色金屬柄＋發光刃線）----
+  const pick = new T.Group(); cam.add(pick);
+  { const metal = new T.MeshStandardMaterial({color:0x1c2236, metalness:0.4, roughness:0.55}), glow = new T.MeshBasicMaterial({color:new T.Color(0x3ef2d0).multiplyScalar(0.8)}), grip = new T.MeshStandardMaterial({color:0x10131f, roughness:0.85});
+    const handle = new T.Mesh(new T.CylinderGeometry(0.028, 0.034, 0.95, 8), grip); handle.position.y = -0.2; pick.add(handle);
+    for (let i = 0; i < 4; i++) { const r = new T.Mesh(new T.TorusGeometry(0.036, 0.007, 4, 10), glow); r.rotation.x = Math.PI / 2; r.position.y = -0.55 + i * 0.07; pick.add(r); }
+    const head = new T.Group(); head.position.y = 0.3; pick.add(head);
+    const core = new T.Mesh(new T.BoxGeometry(0.11, 0.12, 0.1), metal); head.add(core);
+    const blade = new T.Mesh(new T.ConeGeometry(0.05, 0.42, 4), metal); blade.rotation.z = -Math.PI / 2 + 0.25; blade.position.x = 0.25; blade.position.y = -0.03; head.add(blade);
+    const back = new T.Mesh(new T.ConeGeometry(0.04, 0.22, 4), metal); back.rotation.z = Math.PI / 2 - 0.2; back.position.x = -0.15; head.add(back);
+    const edge = new T.Mesh(new T.BoxGeometry(0.36, 0.012, 0.012), glow); edge.position.set(0.2, 0.02, 0.052); edge.rotation.z = -0.22; head.add(edge);
+    const eye = new T.Mesh(new T.SphereGeometry(0.03, 10, 8), glow); eye.position.z = 0.055; head.add(eye); }
+  const REST = {x:0.42, y:-0.42, z:-0.75, rx:-0.2, ry:-0.35, rz:0.35};
+  let swing = null;    // {t, kind, dur, hitAt, done}
+  function animPick(dt, t) {
+    let x = REST.x, y = REST.y + Math.sin(t * 2) * 0.008 + (P.move || anyKey() ? Math.sin(t * 9) * 0.015 : 0), z = REST.z, rx = REST.rx, rz = REST.rz;
+    if (swing) { const u = (t - swing.t) / swing.dur;
+      if (u >= 1) swing = null;
+      else if (swing.kind === 'jab') { const f = u < 0.35 ? u / 0.35 : 1 - (u - 0.35) / 0.65; z -= f * 0.45; y += f * 0.12; rx += f * 0.6; }
+      else { const raise = u < 0.3 ? Math.sin(u / 0.3 * Math.PI / 2) : 1 - smoothE((u - 0.3) / 0.25), down = u < 0.3 ? 0 : u < 0.55 ? smoothE((u - 0.3) / 0.25) : 1 - (u - 0.55) / 0.45;
+        if (swing.dir === 'side') { x += raise * 0.25 - down * 0.55; rz += raise * 0.6 - down * 1.2; z -= down * 0.2; }
+        else { y += raise * 0.35 - down * 0.25; rx += raise * 1.1 - down * 1.6; z -= down * 0.25; } }
+      if (swing && !swing.done && u >= swing.hitAt) { swing.done = true; strike(swing); } }
+    pick.position.set(x, y, z); pick.rotation.set(rx, REST.ry, rz);
+  }
+  const smoothE = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
+  const anyKey = () => P.keys.KeyW || P.keys.KeyA || P.keys.KeyS || P.keys.KeyD;
+  function startSwing(kind, dir, s) { if (swing) return false; swing = {t:clock, kind, dir, s, dur:kind === 'jab' ? 0.32 : 0.48, hitAt:kind === 'jab' ? 0.3 : 0.5, done:false}; return true; }
+
+  // ---- 挖掘 ----
+  const bag = [0, 0, 0, 0, 0], bagCells = [0, 0, 0, 0, 0];
+  let shake = 0, hinted = false;
+  function aimDir() { return new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); }
+  function strike(sw) {
+    const o = cam.getWorldPosition(new T.Vector3()), hit = W.raycast(o, aimDir(), 3.6);
+    if (!hit) { sfx('woosh'); return; }
+    const s = Math.max(0.25, sw.s || 0.7);
+    // 揮鎬：範圍大；橫揮：寬；鑿：範圍小但深、力道集中（適合挖礦藏）
+    const R = sw.kind === 'jab' ? 0.75 : sw.dir === 'side' ? 1.35 : 1.15, pw = (sw.kind === 'jab' ? 1.5 : 1.05) * (0.6 + s * 0.6);
+    const c = hit.p.clone().addScaledVector(aimDir(), sw.kind === 'jab' ? 0.25 : 0.1);
+    const r = W.carve(c, R, pw, sw.dir === 'side' ? 0.9 : 0.7);
+    shake = 0.05 + s * 0.06; burst(hit.p, r);
+    let got = 0, gotT = 0;
+    for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.floor(bagCells[t] / 2) - bag[t]; if (n > 0) { bag[t] += n; got += n; gotT = t; } }
+    const [near, nt] = W.oreProx(hit.p.x, hit.p.y, hit.p.z);
+    if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); }
+    else if (r.hard) { toast('底岩，挖不動', 0x8fa6c4); sfx('clank'); }
+    else { sfx('hit'); if (near < 2.5 && !hinted) { hinted = true; toast('碎石帶著光…附近有礦', ORE[nt].hex); } }
+    net && net.send({t:'hit', ore:gotT, n:got, total:gotT ? bag[gotT] : 0, hard:!!r.hard && !r.solid, near:near < 2.5});
+  }
+  // 碎石與火花（共用一個 InstancedMesh）
+  const BITS = 140, bitMesh = new T.InstancedMesh(new T.DodecahedronGeometry(0.05, 0), new T.MeshStandardMaterial({color:0x3b4170, roughness:0.9}), BITS), bits = [];
+  bitMesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(BITS * 3), 3); bitMesh.frustumCulled = false; bitMesh.count = 0; scene.add(bitMesh);
+  function burst(p, r) { const t = r.mined.findIndex((v, i) => i && v), col = new T.Color(t > 0 ? ORE[t].hex : 0x4a5080);
+    for (let i = 0; i < (t > 0 ? 26 : 14); i++) { if (bits.length >= BITS) bits.shift();
+      bits.push({p:p.clone(), v:new T.Vector3((Math.random() - 0.5) * 4, Math.random() * 3.5, (Math.random() - 0.5) * 4).addScaledVector(aimDir(), -1.5), life:0.7 + Math.random() * 0.6, s:0.6 + Math.random() * 1.2, c:col, glow:t > 0}); } }
+  const bm4 = new T.Matrix4(), bq = new T.Quaternion(), bs = new T.Vector3();
+  function stepBits(dt) { let n = 0; for (let i = bits.length - 1; i >= 0; i--) { const b = bits[i]; b.life -= dt; if (b.life <= 0) { bits.splice(i, 1); continue; } b.v.y -= 12 * dt; b.p.addScaledVector(b.v, dt); if (W.sample(b.p.x, b.p.y, b.p.z) > 0) { b.v.multiplyScalar(-0.3); }
+    bm4.compose(b.p, bq, bs.setScalar(b.s * Math.min(1, b.life * 3))); bitMesh.setMatrixAt(n, bm4); bitMesh.setColorAt(n, b.glow ? b.c : b.c); n++; }
+    bitMesh.count = n; bitMesh.instanceMatrix.needsUpdate = true; bitMesh.instanceColor.needsUpdate = true; }
+
+  // ---- 音效（WebAudio 合成，不用音檔）----
+  let ac = null; const audio = () => ac || (ac = new (window.AudioContext || window.webkitAudioContext)());
+  function sfx(kind) { try { const a = audio(), t = a.currentTime, g = a.createGain(); g.connect(a.destination);
+    if (kind === 'hit' || kind === 'clank') { const b = a.createBufferSource(), buf = a.createBuffer(1, a.sampleRate * 0.2, a.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, kind === 'clank' ? 1 : 3);
+      const f = a.createBiquadFilter(); f.type = kind === 'clank' ? 'bandpass' : 'lowpass'; f.frequency.value = kind === 'clank' ? 2400 : 700; b.buffer = buf; b.connect(f); f.connect(g); g.gain.setValueAtTime(0.5, t); b.start(); }
+    else if (kind === 'ore') { for (const [fq, dl] of [[880, 0], [1320, 0.06], [1760, 0.12]]) { const o = a.createOscillator(), og = a.createGain(); o.type = 'triangle'; o.frequency.value = fq; o.connect(og); og.connect(a.destination); og.gain.setValueAtTime(0.0001, t + dl); og.gain.exponentialRampToValueAtTime(0.18, t + dl + 0.01); og.gain.exponentialRampToValueAtTime(0.0001, t + dl + 0.5); o.start(t + dl); o.stop(t + dl + 0.6); } }
+    else if (kind === 'woosh') { const o = a.createOscillator(); o.frequency.setValueAtTime(320, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.2); o.connect(g); g.gain.setValueAtTime(0.06, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22); o.start(); o.stop(t + 0.25); }
+  } catch (e) {} }
+
+  // ---- HUD ----
+  function renderBag() { $('bag').innerHTML = [1, 2, 3, 4].map(t => `<span><i style="color:#${ORE[t].hex.toString(16).padStart(6, '0')};background:currentColor"></i>${ORE[t].name}<b>${bag[t]}</b></span>`).join(''); }
+  renderBag();
+  let toastT = null;
+  function toast(txt, hex) { const el = $('toast'); el.textContent = txt; el.style.color = '#' + (hex || 0xe8f6ff).toString(16).padStart(6, '0'); el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 1400); }
+
+  // ---- 配對：房間碼＋QR code ----
+  const code = sessionStorage.getItem('room') || Link.newCode(); sessionStorage.setItem('room', code);
+  const padURL = `${location.origin}/p/${code}`;
+  $('code').textContent = code; $('url').textContent = padURL.replace(/^https?:\/\//, '');
+  try { const q = qrcode(0, 'M'); q.addData(padURL); q.make(); $('qr').innerHTML = q.createSvgTag({cellSize:4, margin:0, scalable:true}); }
+  catch (e) { $('qr').innerHTML = '<div class="noqr">（QR code 載入失敗，請手動輸入網址）</div>'; }
+  let padOn = false, lookTarget = null;
+  const net = Link.link(code, 'screen', onMsg, st => { if (st !== 'open') setPad(false); });
+  function setPad(on) { padOn = on; $('link').textContent = on ? '手機已連線' : '手機未連線'; $('link').className = 'chip' + (on ? ' ok' : ''); if (on) { $('pair').classList.add('hidden'); toast('手機已連線・揮下去試試', 0x3ef2d0); } }
+  const lookBase = {yaw:P.yaw, pitch:P.pitch}; let recBuf = [];
+  function onMsg(m) {
+    if (m.t === 'hello') setPad(!!m.peer);
+    else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; } }
+    else if (m.t === 'g') { const s = +m.s || 0.7; if (startSwing(m.type === 'jab' ? 'jab' : 'swing', m.dir === 'side' ? 'side' : 'down', Math.max(0, Math.min(1, s)))) sfx('woosh'); }
+    else if (m.t === 'look' && isFinite(m.y) && isFinite(m.p)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:Math.max(-1.2, Math.min(1.2, m.p * Math.PI / 180))};
+    else if (m.t === 'move') P.move = Math.max(-1, Math.min(1, +m.f || 0));
+    else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
+  }
+  function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
+
+  // ---- 鍵盤滑鼠 ----
+  $('kb').onclick = () => { $('pair').classList.add('hidden'); $('c').requestPointerLock && $('c').requestPointerLock(); };
+  $('c').addEventListener('click', () => { if (document.pointerLockElement !== $('c') && $('pair').classList.contains('hidden') && !padOn) $('c').requestPointerLock && $('c').requestPointerLock(); });
+  addEventListener('keydown', e => { P.keys[e.code] = true; if (e.code === 'KeyP') $('pair').classList.toggle('hidden'); });
+  addEventListener('keyup', e => { P.keys[e.code] = false; });
+  addEventListener('mousemove', e => { if (document.pointerLockElement === $('c')) { P.yaw -= e.movementX * 0.0022; P.pitch = Math.max(-1.3, Math.min(1.3, P.pitch - e.movementY * 0.0022)); } });
+  addEventListener('mousedown', e => { if (document.pointerLockElement !== $('c')) return; if (startSwing(e.button === 2 ? 'jab' : 'swing', 'down', 0.75)) sfx('woosh'); });
+  addEventListener('contextmenu', e => e.preventDefault());
+
+  // ---- 主迴圈 ----
+  let clock = 0, last = performance.now(), fixedT = null;
+  W.stream(P.pos, 1e9);
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
+    if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
+    physics(dt); W.stream(P.pos, 2);
+    shake *= Math.pow(0.002, dt);
+    cam.position.set(P.pos.x + (Math.random() - 0.5) * shake, P.pos.y + EYE + (Math.random() - 0.5) * shake, P.pos.z);
+    cam.rotation.set(0, 0, 0); cam.rotateY(P.yaw); cam.rotateX(P.pitch);
+    animPick(dt, clock); stepBits(dt);
+    // 孢子：在玩家周圍 9 公尺的盒子裡飄，超出就換到另一邊
+    for (let i = 0; i < SPORES; i++) { const s = sporeSeed[i], o = i * 3;
+      let x = sporeP[o], y = sporeP[o + 1], z = sporeP[o + 2];
+      if (!x && !y && !z || Math.abs(x - P.pos.x) > 9 || Math.abs(z - P.pos.z) > 9 || Math.abs(y - P.pos.y - 2) > 5) { x = P.pos.x + (Math.random() - 0.5) * 18; y = P.pos.y + Math.random() * 7 - 1; z = P.pos.z + (Math.random() - 0.5) * 18; }
+      sporeP[o] = x + Math.sin(clock * 0.3 + s) * 0.004; sporeP[o + 1] = y + 0.12 * dt; sporeP[o + 2] = z + Math.cos(clock * 0.27 + s) * 0.004; }
+    sporeG.attributes.position.needsUpdate = true;
+    // 準星：前方有沒有岩面可以挖
+    const h = W.raycast(cam.getWorldPosition(new T.Vector3()), aimDir(), 3.6); $('cross').className = h ? 'hot' : 'far';
+    $('depth').textContent = `深度 ${Math.max(0, -P.pos.y).toFixed(0)} m・離大廳 ${Math.hypot(P.pos.x, P.pos.z).toFixed(0)} m`;
+    if (composer) composer.render(); else renderer.render(scene, cam);
+    if (fixedT === null) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  // 測試用
+  window.__game = {P, W, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+})();

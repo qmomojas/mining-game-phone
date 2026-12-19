@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#05070f">
+<title>脈衝鎬・手機搖桿</title>
+<link rel="stylesheet" href="css/phone.css">
+</head>
+<body>
+<div id="start" class="screen">
+  <div class="brand">脈衝鎬<small>PHONE PICKAXE</small></div>
+  <p class="lead">把手機當成礦鎬握在手上，對著電腦螢幕揮下去。</p>
+  <label class="codebox">房間碼<input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+  <button id="go" class="big">開始・允許動作感測</button>
+  <p class="fine" id="why">iPhone 會跳出「動作與方向」的權限詢問，請按「允許」。</p>
+</div>
+
+<div id="pad" class="screen hidden">
+  <header>
+    <span id="conn" class="chip">連線中…</span>
+    <span id="room" class="chip dim"></span>
+    <button id="calib" class="chip btn">對準螢幕・校準</button>
+  </header>
+  <div id="flash"><b id="flashBig">揮鎬！</b><span id="flashSmall"></span></div>
+  <div id="walk" class="hold"><span>按住・前進</span><small>拖曳轉頭</small></div>
+  <div class="row">
+    <div id="back" class="hold small"><span>按住・後退</span></div>
+    <div id="mode" class="hold small"><span id="modeTxt">挖礦</span></div>
+  </div>
+  <details id="dbg"><summary>感測數值（調手感用）</summary>
+    <div class="meters"><div>加速度 <i id="mAcc"></i><em id="vAcc">0</em></div><div>角速度 <i id="mGyro"></i><em id="vGyro">0</em></div></div>
+    <p id="last" class="fine">還沒有動作</p>
+    <button id="rec" class="chip btn">錄 5 秒動作傳到電腦</button>
+  </details>
+</div>
+
+<script src="js/gesture.js"></script>
+<script src="js/link.js"></script>
+<script src="js/phone.js"></script>
+</body>
+</html>
