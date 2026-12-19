@@ -28,6 +28,7 @@
     try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}   // 不要等：有些瀏覽器會卡住
     net = Link.link(code, 'pad', onMsg, st => { if (st === 'replaced') setConn('被另一支手機取代了', 'bad'); else if (st !== 'open') setConn('重新連線中…', 'bad'); });
     window.addEventListener('devicemotion', onMotion);
+    setTimeout(() => { if (!motionSeen) $('motionWarn').classList.remove('hidden'); }, 2500);   // 2.5 秒內完全沒收到感測：多半是權限沒開
     window.addEventListener('deviceorientation', e => { if (e.alpha == null) return; orient = {a:e.alpha, b:e.beta, g:e.gamma, ok:true}; if (yaw0 === null) calibrate(); });
   };
 
@@ -58,10 +59,11 @@
   function sendLook(now) { if (!gyroAim || now - lastLook < 33 || now < freezeUntil) return; lastLook = now; const l = lookNow(); if (!held || l.y !== held.y || l.p !== held.p) { held = l; net && net.send({t:'look', y:+l.y.toFixed(1), p:+l.p.toFixed(1)}); } }
 
   // ---- 感測 → 手勢 ----
-  let accMax = 0, gyroMax = 0;
+  let accMax = 0, gyroMax = 0, motionSeen = false;
   function onMotion(e) {
     const a = e.accelerationIncludingGravity || {}, r = e.rotationRate || {}, now = e.__t != null ? e.__t : performance.now();
     if (a.x == null) return;
+    if (!motionSeen) { motionSeen = true; $('motionWarn').classList.add('hidden'); }
     const s = {t:now, ax:a.x, ay:a.y, az:a.z, rx:r.beta || 0, ry:r.gamma || 0, rz:r.alpha || 0};
     if (rec) { rec.push([Math.round(now - rec.t0), +s.ax.toFixed(2), +s.ay.toFixed(2), +s.az.toFixed(2), Math.round(s.rx), Math.round(s.ry), Math.round(s.rz)]); if (now - rec.t0 > 5000) stopRec(); }
     const gyro = Math.hypot(s.rx, s.ry, s.rz); if (gyro > 140) freezeUntil = now + 260;
@@ -92,6 +94,8 @@
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   })();
   $('mode') && ($('mode').onclick = () => {});
+  // 測試用：點一下就送一次往下劈（用來確認連線和挖掘，正式玩法還是揮手機）
+  $('tapDig').onclick = () => { net && net.send({t:'g', type:'swing', dir:'down', s:0.8}); flash('揮鎬！', '（按鈕測試）'); if (navigator.vibrate) navigator.vibrate(15); };
 
   // ---- 錄一段原始感測傳給電腦（調手勢門檻用）----
   $('rec').onclick = () => { rec = []; rec.t0 = performance.now(); $('rec').textContent = '錄製中…請揮幾下'; };
