@@ -2,7 +2,12 @@
 (() => {
   const T = THREE, $ = id => document.getElementById(id);
   // ---- 畫面 ----
-  const renderer = new T.WebGLRenderer({canvas:$('c'), antialias:true, powerPreference:'high-performance'});
+  let renderer;
+  try { renderer = new T.WebGLRenderer({canvas:$('c'), antialias:true, powerPreference:'high-performance'}); }
+  catch (e) {   // 沒有 3D 加速（WebGL）就玩不了：講清楚，不要留一個空白畫面
+    document.querySelector('#pair .card').innerHTML = '<div class="brand">脈衝鎬</div><p style="color:#e8f6ff;font-size:16px;line-height:1.7">這台電腦的瀏覽器沒有開啟 3D 加速（WebGL），遊戲畫面跑不起來。<br>請改用最新版的 Chrome、Edge 或 Safari，並在瀏覽器設定裡打開「使用硬體加速」。</p>';
+    return;
+  }
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75)); renderer.setSize(innerWidth, innerHeight);
   renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
   const scene = new T.Scene(), FOG = new T.Color(0x040814);
