@@ -5,6 +5,7 @@
   const $ = id => document.getElementById(id);
   const qs = new URLSearchParams(location.search);
   $('code').value = (qs.get('room') || localStorage.getItem('room') || '').toUpperCase();
+  $('pname').value = localStorage.getItem('pname') || '';
   let net = null, det = new Gesture.GestureDetector(), mode = 'mine';
   let fastAt = -1e9, screenOn = false, yaw0 = null, pitch0 = 0, lastLook = 0, freezeUntil = 0, dragYaw = 0, dragPitch = 0;
   let orient = {a:0, b:0, g:0, ok:false}, rec = null;
@@ -25,6 +26,7 @@
     if (!window.isSecureContext && !/localhost|127\.0\.0\.1/.test(location.host)) { $('why').textContent = '手機必須用 https 網址開，才拿得到動作感測。'; }
     Feel.unlock();   // 手機喇叭：要在這次點擊裡解鎖
     localStorage.setItem('room', code);
+    const nm = $('pname').value.trim().slice(0, 12); localStorage.setItem('pname', nm);
     $('start').classList.add('hidden'); $('pad').classList.remove('hidden'); $('room').textContent = '房間 ' + code;
     try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}   // 不要等：有些瀏覽器會卡住
     net = Link.link(code, 'pad', onMsg, st => { if (st === 'replaced') setConn('被另一支手機取代了', 'bad'); else if (st !== 'open') setConn('重新連線中…', 'bad'); });
@@ -35,6 +37,7 @@
 
   function setConn(t, cls) { $('conn').textContent = t; $('conn').className = 'chip ' + (cls || ''); }
   function onMsg(m) {
+    if ((m.t === 'hello' && m.peer) || (m.t === 'peer' && m.role === 'screen' && m.on)) { const nm = localStorage.getItem('pname'); if (nm) setTimeout(() => net && net.send({t:'name', name:nm}), 200); }
     if (m.t === 'hello' || m.t === 'peer') { if (m.t === 'hello' ? m.peer : m.role === 'screen') screenOn = m.t === 'hello' ? m.peer : m.on; setConn(screenOn ? '已連上螢幕' : '等待電腦螢幕…', screenOn ? 'ok' : ''); }
     if (m.t === 'hit' && m.miss) { flash('揮空了', '走近岩壁，螢幕準星變亮再揮'); Feel.play('miss'); return; }
     if (m.t === 'hit') {

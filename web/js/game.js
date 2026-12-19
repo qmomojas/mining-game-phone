@@ -181,7 +181,10 @@
   // 線段 a→b 第一個碰到岩石的點（每 3 cm 取樣）
   function segHit(a, b) {
     const d = _v.copy(b).sub(a), L = d.length(); if (L < 1e-4) return null; d.divideScalar(L);
-    let prev = W.sample(a.x, a.y, a.z); if (prev > 0) return null;                           // 起點已經在岩石裡：不算新的一下
+    let prev = W.sample(a.x, a.y, a.z);
+    if (prev > 0) {   // 起點已經在岩石裡（站得太近，鎬舉起來就插在岩壁裡）：從眼睛往鎬尖找岩面，當作在那裡碰到
+      const eye = cam.getWorldPosition(new T.Vector3()), to = a.clone().sub(eye), L2 = to.length(), h = W.raycast(eye, to.normalize(), L2 + 0.05);
+      return h ? {p:h.p, dir:d.clone(), t:0, embedded:true} : {p:a.clone(), dir:d.clone(), t:0, embedded:true}; }
     for (let t = 0.03; t <= L + 1e-6; t += 0.03) { const x = a.x + d.x * t, y = a.y + d.y * t, z = a.z + d.z * t, v = W.sample(x, y, z);
       if (v > 0) { const tt = t - 0.03 * v / (v - prev + 1e-6); return {p:new T.Vector3(a.x + d.x * tt, a.y + d.y * tt, a.z + d.z * tt), dir:d.clone(), t:tt}; } prev = v; }
     return null;
@@ -355,6 +358,24 @@
 
   // ---- 音效（WebAudio 合成，不用音檔）----
   let ac = null; const audio = () => ac || (ac = new (window.AudioContext || window.webkitAudioContext)());
+  // 電腦這邊的聲音：瀏覽器規定要在這個頁面點一下才放得出聲音。沒點過就顯示「點一下開聲音」
+  const amb = {on:false, grind:null};
+  function unlockPC() { try { const a = audio(); if (a.state === 'suspended') a.resume(); if (!amb.on && a.state !== 'suspended') startAmbience(); } catch (e) {} $('sound').classList.toggle('hidden', !!ac && ac.state === 'running'); }
+  addEventListener('pointerdown', unlockPC); addEventListener('keydown', unlockPC);
+  setInterval(() => { if (ac && ac.state === 'running') { $('sound').classList.add('hidden'); if (!amb.on) startAmbience(); } }, 1000);
+  function startAmbience() {
+    const a = audio(); amb.on = true; const n = a.sampleRate * 4, buf = a.createBuffer(1, n, a.sampleRate), d = buf.getChannelData(0); let last = 0;
+    for (let i = 0; i < n; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.5; }   // 棕色雜訊：洞窟的低鳴
+    const src = a.createBufferSource(); src.buffer = buf; src.loop = true; const f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 220; const g = a.createGain(); g.gain.value = 0.07;
+    src.connect(f); f.connect(g); g.connect(a.destination); src.start();
+    // 研磨聲（鍛造切割、開刃時用，平常關著）
+    const gs = a.createBufferSource(), gb = a.createBuffer(1, a.sampleRate, a.sampleRate), gd = gb.getChannelData(0); for (let i = 0; i < gd.length; i++) gd[i] = Math.random() * 2 - 1;
+    gs.buffer = gb; gs.loop = true; const gf = a.createBiquadFilter(); gf.type = 'bandpass'; gf.frequency.value = 2600; gf.Q.value = 1.4; const gg = a.createGain(); gg.gain.value = 0; gs.connect(gf); gf.connect(gg); gg.connect(a.destination); gs.start(); amb.grind = {g:gg, f:gf};
+    // 水滴：偶爾一聲
+    (function drip() { if (a.state === 'running') { const t = a.currentTime, o = a.createOscillator(), og = a.createGain(); o.frequency.setValueAtTime(1400 + Math.random() * 900, t); o.frequency.exponentialRampToValueAtTime(500, t + 0.12); o.connect(og); og.connect(a.destination); og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.04, t + 0.005); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.25); o.start(t); o.stop(t + 0.3); }
+      setTimeout(drip, 2500 + Math.random() * 6000); })();
+  }
+  function grindSound(level, pitch = 1) { if (!amb.grind) return; const t = audio().currentTime; amb.grind.g.gain.setTargetAtTime(Math.min(0.35, level * 0.3), t, 0.05); amb.grind.f.frequency.setTargetAtTime(1800 + 1800 * pitch, t, 0.08); }
   function sfx(kind, v = 0.7) { try { const a = audio(), t = a.currentTime, g = a.createGain(); g.connect(a.destination);
     if (kind === 'hit') {   // 命中：低頻悶響（越用力越重越長）＋石頭碎裂的高頻
       const o = a.createOscillator(), og = a.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(120 + 60 * v, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.18 + 0.12 * v); o.connect(og); og.connect(a.destination);
@@ -395,6 +416,7 @@
       if (m.ok) { bag[t] += 1; renderBag(); toast(`吹乾淨了！${ORE[t].name} +1`, ORE[t].hex); sfx('ore'); } else toast('岩灰沒吹掉，這顆就算了', 0x8fa6c4); }
     else if (m.t === 'home') { P.pos.set(0, 0.05, 6); P.vel.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; P.pitch = aim.pitchT = 0; eyeY = null; toast('回到村子：右邊收購站賣礦、左邊鍛造坊打鎬', 0x3ef2d0); tut.home = true; }
     else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
+    else if (m.t === 'name' && typeof m.name === 'string' && m.name.trim()) { const nm = m.name.trim().slice(0, 12); if (nm !== localStorage.getItem('name')) { localStorage.setItem('name', nm); if (WI.online) worldNet.send({t:'hello', pid:PID, name:nm}); } }
     else if (m.t === 'act' && m.a === 'region') goRegion();
     else if (m.t === 'act') act(m);
     else if (m.t === 'g' && fui.step) forgeGesture(m);   // 鍛造中：劈＝錘一下
@@ -534,23 +556,25 @@
     else if (m.t === 'pos') onPos(m);
     else if (m.t === 'gone') { const o = others.get(m.id); if (o) { scene.remove(o.g); others.delete(m.id); } }
     else if (m.t === 'log' && Array.isArray(m.c)) applyLog(m.c, m.page * 1500);
-    else if (m.t === 'ready') { if (!W) boot(WI.seed); WI.applied = Math.max(WI.applied, m.n); renderWorld(); }
+    else if (m.t === 'ready') { if (!W) boot(WI.seed); WI.applied = Math.max(WI.applied, m.n); WI.conn = true; renderWorld(); while (unsent.length && worldNet.send(unsent[0])) unsent.shift(); }
     else if (m.t === 'carve' && Array.isArray(m.c) && W) { if (m.n > WI.applied) { replayFlat(m.c); WI.applied = m.n; } WI.n = m.n; WI.mined = m.mined || WI.mined; renderWorld(); }
     else if (m.t === 'ack') { WI.n = m.n; WI.applied = Math.max(WI.applied, m.n); WI.mined = m.mined || WI.mined; renderWorld();
       if (m.me) setMe(m.me);
       if (m.dust && phoneLive() && !dust) startDust(m.dust.t, m.dust.id); }
     else if (m.t === 'players') { WI.players = m.n; renderWorld(); }
-  }, st => { if (st !== 'open') { WI.players = 0; renderWorld(); } });
+  }, st => { if (st !== 'open') { WI.players = 0; WI.conn = false; renderWorld(); } });
   // 連不到伺服器（例如只開靜態檔）：5 秒後用本機固定的種子單機玩，挖掘不會保存
   setTimeout(() => { if (W) return; let s = +localStorage.getItem('offline-seed'); if (!s) { s = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) || 1; localStorage.setItem('offline-seed', s); } WI.seed = s; boot(s); }, 5000);
-  function shareCarve(c, R, pw, ry, mined) { if (WI.online) worldNet.send({t:'carve', x:c.x, y:c.y, z:c.z, R, pw, ry, mined}); }
+  // 斷線時挖的先排隊，連回來再送（不然自己這邊挖了、伺服器和別人那邊沒有，礦坑會對不起來）
+  const unsent = [];
+  function shareCarve(c, R, pw, ry, mined) { if (!WI.online) return; const m = {t:'carve', x:c.x, y:c.y, z:c.z, R, pw, ry, mined}; if (!worldNet.send(m)) unsent.push(m); }
   function showRegion(next) { const el = $('region'); el.textContent = `新礦區「${next}」開放了・手機上可以前往`; el.classList.remove('hidden'); REGION = next; tellPhone(); }
   let REGION = null;
   function goRegion() { if (REGION) location.href = location.pathname + '?world=' + encodeURIComponent(REGION) + (new URLSearchParams(location.search).get('art') ? '&art=' + new URLSearchParams(location.search).get('art') : ''); }
   function renderWorld() {
     const el = $('world'); if (!el) return;
     const total = WI.mined.slice(1).reduce((a, b) => a + b, 0);
-    el.textContent = WI.online ? `世界 ${WORLD_ID}・線上 ${WI.players} 台・全服 ${WI.n} 鎬・已挖出 ${Math.floor(total / 2)} 塊礦` : (W ? '單機（連不到世界伺服器，挖掘不會保存）' : '連線到世界…');
+    el.textContent = WI.online && WI.conn === false ? '和世界伺服器斷線了，重新連線中…（挖的會先記著）' : WI.online ? `世界 ${WORLD_ID}・線上 ${WI.players} 台・全服 ${WI.n} 鎬・已挖出 ${Math.floor(total / 2)} 塊礦` : (W ? '單機（連不到世界伺服器，挖掘不會保存）' : '連線到世界…');
     el.className = 'chip' + (WI.online ? ' ok' : '');
   }
   renderWorld();
@@ -628,8 +652,9 @@
   function closeForge() { fui.close(); tellPhone(); }
   function forgeRel() { const r = fq0.clone().invert().multiply(aim.tq), e = new T.Euler().setFromQuaternion(r, 'YXZ'); return {yaw:e.y, pitch:e.x, roll:e.z}; }
   function stepForge(dt) {
-    if (!fui.step) return;
+    if (!fui.step) { grindSound(0); return; }
     fui.input({rel:forgeRel()});
+    { const st = fui.state; if (st && st.step === 'cut' && !st.done) grindSound(0.8, 0.6 + Math.abs(st.dev || 0) * 6); else if (st && st.step === 'edge' && !st.done) grindSound(st.press || 0, 0.4 + (st.heat || 0)); else if (st && st.step === 'quench' && st.still > 0) grindSound(0.5, 1.6); else grindSound(0); }
     const ev = fui.frame(dt); if (!ev) return;
     if (ev.step === 'cut') worldNet.send({t:'forge', a:'cut', acc:ev.acc, notch:ev.notch});
     else if (ev.step === 'edge') worldNet.send({t:'forge', a:'edge', acc:ev.acc, cracks:ev.cracks});

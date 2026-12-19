@@ -6,7 +6,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=["--use-gl=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"]); errs = []
         scr = await b.new_page(viewport={"width": 640, "height": 360}); scr.on("pageerror", lambda e: errs.append(str(e)[:160]))
-        await scr.goto("http://localhost:8787/?art=moss&quality=lite&world=floor5"); await scr.wait_for_function("window.__game && __game.W && __game.WI.online", timeout=120000)
+        await scr.goto("http://localhost:8787/?art=moss&quality=lite&world=floor6"); await scr.wait_for_function("window.__game && __game.W && __game.WI.online", timeout=120000)
         code = await scr.evaluate("__game.code")
         ph = await b.new_page(viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True)
         await ph.goto(f"http://localhost:8787/p/{code}"); await ph.click('#go'); await ph.wait_for_timeout(600)
