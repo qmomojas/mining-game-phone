@@ -17,7 +17,7 @@ ok(run(seq).length === 3, 'three swings -> 3 events');
 // 30Hz 低取樣也要抓得到
 ok(run(synth('swing-down', 0, 30)).length === 1, 'swing at 30Hz sampling');
 // 力道不夠的揮：要回報 weak，提醒玩家
-const soft = run([...synth('swing-down', 0, 60, 0.35), ...synth('rest', 1000)], true); ok(soft.length === 1 && soft[0].type === 'weak', 'too-soft swing -> weak ' + JSON.stringify(soft.map(e => e.type)));
+const soft = run([...synth('swing-down', 0, 60, 0.35), ...synth('rest', 1000), ...synth('rest', 2000)], true); ok(soft.length === 1 && soft[0].type === 'weak', 'too-soft swing -> weak ' + JSON.stringify(soft.map(e => e.type)));
 ok(run(synth('wobble'), true).length === 0 && run(synth('walk'), true).length === 0, 'wobble/walk -> no weak either');
 // 使用者實拍的動作：劈下去再舉回來＝只算一下；連劈兩次＝兩下
 const cr = run(synth('chop-return')); ok(cr.length === 1 && cr[0].dir === 'down', 'chop then lift back -> 1 swing ' + JSON.stringify(cr.map(e => e.dir)));

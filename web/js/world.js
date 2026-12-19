@@ -164,6 +164,7 @@
     function drop(key) { const me = meshes.get(key); if (me) { scene.remove(me); me.geometry.dispose(); list.splice(list.indexOf(me), 1); } meshes.delete(key); decor.drop(key); }
 
     // ---- 挖：橢球範圍內密度減掉（平頂衰減）；回傳挖出的礦格數 ----
+    const FLOOR_CUT = 0.3;
     function carve(p, R, power, ry = 0.75, remesh = true) {
       const Ry = R / ry, i0 = Math.floor((p.x - R) / C), i1 = Math.ceil((p.x + R) / C), k0 = Math.floor((p.z - R) / C), k1 = Math.ceil((p.z + R) / C);
       const j0 = Math.max(1, Math.floor((p.y - Ry - YB) / C)), j1 = Math.min(NY - 1, Math.ceil((p.y + Ry - YB) / C));
@@ -174,6 +175,7 @@
           const n = li(il, j, kl), dd = len3(i * C - p.x, (YB + j * C - p.y) * ry, k * C - p.z);
           if (dd < R + C * 1.5) s.u[n] = 1;
           if (dd >= R) continue;
+          if (YB + j * C < p.y - FLOOR_CUT) continue;   // 只挖中心以下 0.3 m 以上：玩家那邊把中心夾在腳上 0.3 m 以上 → 最低挖到跟腳一樣平 → 地面永遠挖不下去，不會掉進自己挖的坑出不來
           const old = s.d[n]; if (old <= 0) continue; if (old >= 8) { hard++; continue; }
           solid++; const w = 1 - (dd / R) * (dd / R); s.d[n] -= power * w; s.dirty = true;
           if (s.d[n] <= 0 && s.m[n]) { mined[s.m[n]]++; }

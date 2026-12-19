@@ -61,7 +61,7 @@
             else if (this.lastSw && s.t - this.lastSw.t < 1500 && this.lastSw.axis === axis && this.lastSw.sign !== sign) { this.lastSw = null; ev = null; }
             else this.lastSw = {t:s.t, axis, sign};
           } else if (g.gyro >= o.swingGyro * 0.6 && g.acc >= o.swingAcc * 0.65 && s.t - (this.lastSw ? this.lastSw.t : -1e9) > 1500)
-            // 差一點：先記著，0.4 秒內沒接著真的劈下去才提醒（劈之前往後舉那一下不要被說「再用力」）
+            // 差一點：先記著，1.3 秒內沒接著真的劈下去才提醒（劈之前往後舉、先放到膝蓋再舉起來劈，都不要被說「再用力」）
             this.pendingWeak = {t:s.t, peakAcc:+g.acc.toFixed(1), peakGyro:Math.round(g.gyro)};
           if (ev) { ev.peakAcc = +g.acc.toFixed(1); ev.peakGyro = Math.round(g.gyro); }
         }
@@ -73,7 +73,7 @@
           if (j.acc >= o.jabAcc && j.gyro < o.jabGyroMax && s.t - j.t0 < o.window) ev = {type:'jab', dir:'forward', strength: Math.min(1, (j.acc - o.jabAcc) / 20 + 0.3), peakAcc:+j.acc.toFixed(1), peakGyro:Math.round(j.gyro)}; }
       } else this.jab = null;
       if (ev && ev.type === 'swing') this.pendingWeak = null;
-      if (!ev && this.pendingWeak && !this.seg && s.t - this.pendingWeak.t > 400) { const w = this.pendingWeak; this.pendingWeak = null; ev = {type:'weak', dir:'down', strength:0, peakAcc:w.peakAcc, peakGyro:w.peakGyro}; }
+      if (!ev && this.pendingWeak && !this.seg && s.t - this.pendingWeak.t > 1300) { const w = this.pendingWeak; this.pendingWeak = null; ev = {type:'weak', dir:'down', strength:0, peakAcc:w.peakAcc, peakGyro:w.peakGyro}; }
       if (ev) { ev.t = s.t; if (ev.type !== 'weak') this.last = s.t; }
       return ev;
     }

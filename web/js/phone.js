@@ -128,6 +128,12 @@
   // 測試用：點一下就送一次往下劈（用來確認連線和挖掘，正式玩法還是揮手機）
   $('tapDig').onclick = () => { net && net.send({t:'g', type:'swing', dir:'down', s:0.8}); flash('揮鎬！', '（按鈕測試）'); Feel.unlock(); Feel.play('swing', 0.8); Feel.buzz(15); };
 
+  // ---- 卡住了：按住 1 秒回大廳（按住才算，避免揮的時候誤觸）----
+  (() => { const b = $('home'); let tm = null;
+    const on = e => { e.preventDefault(); b.classList.add('hold'); tm = setTimeout(() => { tm = null; b.classList.remove('hold'); net && net.send({t:'home'}); flash('回到大廳', ''); Feel.buzz(40); }, 1000); };
+    const off = () => { if (tm) clearTimeout(tm); tm = null; b.classList.remove('hold'); };
+    b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointerleave', off); b.addEventListener('pointercancel', off); })();
+
   // ---- 靠近礦：像蓋格計數器，越近滴得越快（Android 會跟著輕震）----
   let prox = -1, lastTick = 0;
   setInterval(() => { const now = performance.now(); if (!(prox > 0 && prox < 3.5) || dust) return;

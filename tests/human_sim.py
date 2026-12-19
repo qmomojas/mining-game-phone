@@ -45,7 +45,8 @@ window.__sim = (() => {
     let w = [0,0,0];
     if (st.qPrev) { let d = qmul(inv(st.qPrev), q); if (d[3] < 0) d = d.map(x => -x); const s = Math.hypot(d[0],d[1],d[2]), ang = 2*Math.atan2(s, d[3]); if (s > 1e-9) w = [d[0]/s*ang/dt/D, d[1]/s*ang/dt/D, d[2]/s*ang/dt/D]; }
     // 手機在前臂末端（手肘到手機約 0.33m）：位置跟著轉，算出線性加速度，加上重力，轉到手機座標
-    const p = rot(q, st.keys ? [0, -0.12, 0.3] : [0, -0.03, 0.08]);   // 劈：整條前臂繞手肘；看四周：手腕轉，力臂短 let acc = [0,0,0];
+    const p = rot(q, st.keys ? [0, -0.12, 0.3] : [0, -0.03, 0.08]);   // 劈：整條前臂繞手肘；看四周：手腕轉，力臂短
+    let acc = [0,0,0];
     if (st.pPrev) { const v = p.map((x,i) => (x - st.pPrev[i]) / dt); if (st.vPrev) acc = v.map((x,i) => (x - st.vPrev[i]) / dt); st.vPrev = v; }
     st.pPrev = p; st.qPrev = q;
     const aig = rot(inv(q), [acc[0], acc[1], acc[2] + 9.81]).map(x => x + gauss()*0.15); const lacc = rot(inv(q), acc).map(x => x + gauss()*0.15);
@@ -102,12 +103,13 @@ async def main():
         print(f'[look] 抬頭35°再放下：最大落後 {lagErr:.1f}°，卡住 {stalls} 次，最後視角 pitch {end[1]:.1f}°')
 
         # ---- 2) 去挖礦 ----
-        wobs = []; chops = 0; tStart = await scr.evaluate("performance.now()"); bag0 = 0; log = []
+        trace = []; wobs = []; chops = 0; tStart = await scr.evaluate("performance.now()"); bag0 = 0; log = []
         for it in range(500):
             st = await scr.evaluate("""(()=>{const g=__game, n=g.nearest, P=g.P; if(!n) return null; const ex=P.pos.x, ey=P.pos.y+1.62, ez=P.pos.z, dx=n.p.x-ex, dz=n.p.z-ez, dy=n.p.y-ey;
               let dyaw=Math.atan2(-dx,-dz)-P.yaw; dyaw=Math.atan2(Math.sin(dyaw),Math.cos(dyaw)); const dp=Math.atan2(dy,Math.hypot(dx,dz))-P.pitch;
               return {dyaw:dyaw*180/Math.PI, dp:dp*180/Math.PI, dist:Math.hypot(dx,dz), bag:g.bag.reduce((a,b)=>a+b,0)};})()""")
             if st and st['bag'] > 0: break
+            if it % 40 == 0: trace.append(await scr.evaluate("[__game.P.pos.x, __game.P.pos.y, __game.P.pos.z].map(v=>Math.round(v*10)/10).concat(__game.nearest ? [Math.round(__game.nearest.d*10)/10] : ['none'])"))
             if not st:
                 await ph.evaluate("__phone.net.send({t:'move',x:0.4,y:0.7})"); await scr.wait_for_timeout(200); continue
             if st['dist'] > 3.0:
@@ -116,7 +118,8 @@ async def main():
             await ph.evaluate("__phone.net.send({t:'move',x:0,y:0})")
             if abs(st['dyaw']) > 30:      # 太偏：用搖桿轉身，比扭手腕自然
                 await ph.evaluate(f"__phone.net.send({{t:'move',x:{max(-1,min(1,-st['dyaw']/40)):.2f},y:0}})"); await scr.wait_for_timeout(150); continue
-            if abs(st['dyaw']) > 5 or abs(st['dp']) > 5:
+            hot = await scr.evaluate("__game.hot")   # 準星變金色＝看得到的提示：人看到金色就會劈
+            if not hot and (abs(st['dyaw']) > 5 or abs(st['dp']) > 5):
                 # 人看螢幕修正：反應 ~200ms，修正量約 70%，有誤差
                 await ph.evaluate(f"__sim.look({st['dyaw']*0.7*random.uniform(0.8,1.2):.1f}, {st['dp']*0.7*random.uniform(0.8,1.2):.1f})"); await scr.wait_for_timeout(220); continue
             await ph.evaluate(f"__sim.chop({SLOW})"); chops += 1
@@ -134,5 +137,6 @@ async def main():
         print(f'[dig] 劈的時候畫面最大晃動 {wobs}°')
         print(f'[dig] 世界 {WORLD}（劈速×{SLOW}）：螢幕挖了 {strikes} 次 / 人劈 {chops} 下，{el:.0f} 秒，背包 {bag} 顆 {"✓" if bag else "✗"}；手機最後一次判定：{evs}；最大角速度 {await ph.evaluate("Math.round(__sim.st.maxGyro)")}°/s')
         for l in log[-3:]: print('   ', l)
+        if not bag: print('   位置軌跡 [x,y,z,最近閃光距離]：', trace); await scr.screenshot(path=f'/tmp/hs_{WORLD}.png')
         print('errors', errs[:4]); await b.close()
 asyncio.run(main())

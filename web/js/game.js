@@ -146,17 +146,20 @@
   const bag = [0, 0, 0, 0, 0], bagCells = [0, 0, 0, 0, 0];
   let shake = 0, hinted = false, eyeY = null;
   function aimDir() { return new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); }
+  // 準星附近 30° 內、4.6 m 內看得到的閃光：劈下去會自動打那裡；準星變金色也是用同一個判斷，金色＝劈下去一定打得到
+  function snapGlint(o, fwd) { let best = null;
+    for (const g of glints) { if (!g.visible) continue; const v = g.position.clone().sub(o), d = v.length(); if (d > 4.6) continue; const ang = v.normalize().angleTo(fwd); if (ang < 0.52 && (!best || ang < best.ang)) best = {ang, d, v, b:g.userData.b}; }
+    return best; }
   function strike(sw) {
     // 用手機的時候：打擊方向＝揮之前瞄的方向（視角目標），不是揮到一半鏡頭還在回彈的方向
     const aimNow = () => phoneLive() ? new T.Vector3(0, 0, -1).applyEuler(new T.Euler(aim.pitchT, aim.yawT, 0, 'YXZ')) : aimDir();
     const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimNow(), 4.4), dir = aimNow(), snapB = null, pwB = 1;
     // 吸附礦的閃光：準星附近（30° 內）、伸手可及（4.6 m）的閃光優先，手機揮鎬很難精準瞄準
-    { const fwd = aimNow(); let best = null;
-      for (const g of glints) { if (!g.visible) continue; const v = g.position.clone().sub(o), d = v.length(); if (d > 4.6) continue; const ang = v.normalize().angleTo(fwd); if (ang < 0.52 && (!best || ang < best.ang)) best = {ang, d, v, b:g.userData.b}; }
+    { const best = snapGlint(o, aimNow());
       if (best) { const h = W.raycast(o, best.v, best.d + 0.6); if (h) { hit = h; dir = best.v; snapB = best.b; } } }
     // 自動對準：準星沒對到岩壁時，往附近小範圍找最近的岩面（手機揮鎬時很難精準瞄準）
     if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0], [-0.7, 0], [0.7, 0]]) {
-        e.set(P.pitch + dp, P.yaw + dy, 0); const d = new T.Vector3(0, 0, -1).applyEuler(e), h = W.raycast(o, d, 4.2); if (h && (!hit || h.t < hit.t)) { hit = h; dir = d; } } }
+        e.set(P.pitch + dp, P.yaw + dy, 0); const d = new T.Vector3(0, 0, -1).applyEuler(e), h = W.raycast(o, d, 4.2); if (h && h.p.y > P.pos.y + 0.25 && (!hit || h.t < hit.t)) { hit = h; dir = d; } } }   // 自動對準不要找到地面（地面挖不下去）
     if (!hit) { sfx('woosh'); toast('揮空了：走近岩壁一點', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); return; }
     const s = Math.max(0.25, sw.s || 0.7);
     // 揮鎬：範圍大；橫揮：寬；鑿：範圍小但深、力道集中（適合挖礦藏）
@@ -171,11 +174,16 @@
       pwB = 1.4 + W.ORE[snapB.t].hard * 0.6; }
     // 先取到小數第二位再挖：跟伺服器存下來、別人重播的數字一模一樣，大家的礦坑才不會有誤差
     const pwF = q2(pw * pwB), r = {solid:0, hard:0, mined:[0, 0, 0, 0, 0]};
-    pts.forEach((c, i) => { c.set(q2(c.x), q2(c.y), q2(c.z)); const ri = W.carve(c, q2(R), pwF, ry);
+    // 地面不能往下挖：挖的中心最低在腳上 0.3 m，世界那邊只挖中心以下 0.3 m 以內 → 最低挖到跟腳一樣平，不會把自己挖進坑裡出不來。
+    // 打在比腰高的岩壁上時，同一個位置再補挖一團貼地的，隧道地面才會跟腳一樣平、走得進去。
+    const minY = P.pos.y + 0.3;
+    if (pts[0].y > P.pos.y + 0.9) pts.splice(1, 0, new T.Vector3(pts[0].x, minY, pts[0].z));
+    pts.forEach((c, i) => { if (c.y < minY) c.y = minY; c.set(q2(c.x), q2(c.y), q2(c.z)); const ri = W.carve(c, q2(R), pwF, ry);
       if (ri.solid) shareCarve(c, q2(R), pwF, ry, ri.mined);
       r.solid += ri.solid; r.hard += ri.hard; ri.mined.forEach((v, t) => r.mined[t] += v); });
     if (r.solid) tut.dug = true;
-    window.__strikes = (window.__strikes || 0) + 1; (window.__strikeT = window.__strikeT || []).push([Math.round(performance.now()), sw.kind, sw.dir]); window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined};
+    if (snapB && !r.solid && !r.hard) { deadBlobs.add(blobKey(snapB)); glintT = 0; }   // 這顆礦挖不到：馬上換下一個閃光
+    window.__strikes = (window.__strikes || 0) + 1; (window.__strikeT = window.__strikeT || []).push([Math.round(performance.now()), sw.kind, sw.dir]); window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined, feet:+P.pos.y.toFixed(2), pts:pts.map(c => +c.y.toFixed(2)), blob:snapB ? [+snapB.y.toFixed(2), +snapB.rad.toFixed(2), +new T.Vector3(snapB.x, snapB.y, snapB.z).distanceTo(P.pos).toFixed(2)] : null};
     shake = 0.023 + s * 0.03; burst(hit.p, r);
     let got = 0, gotT = 0;
     for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.ceil(bagCells[t] / 2) - bag[t]; /* 挖到一點礦就算一顆，不用敲兩下才進背包 */ if (n > 0) { bag[t] += n; got += n; gotT = t; } }
@@ -184,6 +192,7 @@
     // 比較稀有的礦（翠晶以上）上面蓋著岩灰：手機吹氣吹乾淨多拿一顆
     if (got && gotT >= 2 && phoneLive() && !dust) startDust(gotT);
     else if (r.hard) { toast('底岩，挖不動', 0x8fa6c4); sfx('clank'); }
+    else if (!r.solid) { toast('地面挖不下去：往前面的岩壁挖', 0x8fa6c4); sfx('clank'); }
     else { sfx('hit'); if (near < 2.5 && !hinted) { hinted = true; toast('碎石帶著光…附近有礦', ORE[nt].hex); } }
     net && net.send({t:'hit', ore:gotT, n:got, total:gotT ? bag[gotT] : 0, hard:!!r.hard && !r.solid, near:near < 2.5});
   }
@@ -252,6 +261,7 @@
     else if (m.t === 'blowp' && dust && m.id === dust.id) $('dustBar').style.width = Math.round(Math.max(0, Math.min(1, +m.p || 0)) * 100) + '%';
     else if (m.t === 'blow' && dust && m.id === dust.id) { const t = dust.t; dust = null; $('dust').classList.add('hidden');
       if (m.ok) { bag[t] += 1; renderBag(); toast(`吹乾淨了！${ORE[t].name} +1`, ORE[t].hex); sfx('ore'); } else toast('岩灰沒吹掉，這顆就算了', 0x8fa6c4); }
+    else if (m.t === 'home') { P.pos.set(0, 0.05, 6); P.vel.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; P.pitch = aim.pitchT = 0; eyeY = null; toast('回到大廳', 0x3ef2d0); }
     else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
     else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
@@ -288,6 +298,7 @@
   const tut = {kb:false, near:false, aimed:false, dug:false, ore:false, doneAt:0};
   let glintT = 0, nearest = null;
   let dust = null, dustId = 0, proxSent = {d:-9, t:0};
+  const deadBlobs = new Set(), blobKey = b => `${b.x.toFixed(1)},${b.y.toFixed(1)},${b.z.toFixed(1)}`;
   function startDust(t) { dust = {id:++dustId, t, until:performance.now() + 5600}; net && net.send({t:'dust', id:dust.id, ore:t}); $('dustBar').style.width = '0%'; $('dust').classList.remove('hidden'); }
   function sendProx() {   // 最近的礦閃光有多近：手機用來「滴滴」提示
     if (!net || !padOn) return; const d = nearest ? Math.round(nearest.d * 10) / 10 : -1, now = performance.now();
@@ -299,7 +310,8 @@
     for (const {b, d} of list) { if (n >= glints.length) break;
       const dir = new T.Vector3(b.x - o.x, b.y - o.y, b.z - o.z).normalize(), h = W.raycast(o, dir, Math.min(d + 1, 26));
       if (!h || d - h.t > b.rad + 2.4) continue;            // 礦離看得到的岩面太遠：還沒有閃光
-      if (h.p.y < P.pos.y - 0.9 || h.p.y > P.pos.y + 3.0) continue;   // 太高（洞頂）或太低：手搆不到，不要引導玩家過去
+      if (h.p.y < P.pos.y + 0.1 || h.p.y > P.pos.y + 3.0) continue;   // 太高（洞頂）或在地面上（地面挖不下去）：挖不到，不要引導玩家過去
+      if (deadBlobs.has(blobKey(b))) continue;                          // 打過但一點都挖不動（整顆在地面下）：不再引導
       const g = glints[n++]; g.position.copy(h.p).addScaledVector(dir, -0.12); g.visible = true; g.userData.t = b.t; g.userData.b = b;
       if (!nearest || h.t < nearest.d) nearest = {p:g.position.clone(), d:h.t}; }
     for (let i = n; i < glints.length; i++) glints[i].visible = false;
@@ -388,8 +400,8 @@
       sporeP[o] = x + Math.sin(clock * 0.3 + s) * 0.004; sporeP[o + 1] = y + 0.12 * dt; sporeP[o + 2] = z + Math.cos(clock * 0.27 + s) * 0.004; }
     sporeG.attributes.position.needsUpdate = true;
     // 準星：前方有沒有岩面可以挖
-    const h = W.raycast(cam.getWorldPosition(new T.Vector3()), aimDir(), 4.2);
-    const onGlint = h && glints.some(g => g.visible && g.position.distanceTo(h.p) < 1.4);
+    const eye = cam.getWorldPosition(new T.Vector3()), h = W.raycast(eye, aimDir(), 4.2);
+    const onGlint = !!snapGlint(eye, aimDir());
     const target = onGlint ? 'hot' : h ? '' : 'far'; if (onGlint) tut.aimed = true;
     stepGuide(dt);
     if (cross.className !== target) cross.className = target;
@@ -424,5 +436,5 @@
   }
   requestAnimationFrame(frame);
   // 測試用
-  window.__game = {P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+  window.__game = {get hot() { return $('cross').classList.contains('hot'); }, P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();
