@@ -9,15 +9,18 @@
 </head>
 <body>
 <canvas id="c"></canvas>
+<canvas id="forgeCv"></canvas>
 <div id="hud">
   <div id="tl"><div class="depth" id="depth">深度 0 m</div><div class="title">深層礦脈</div><div class="sub" id="sub">用手機對著螢幕揮鎬</div></div>
-  <div id="tr"><div id="world" class="chip">連線到世界…</div><div id="link" class="chip">手機未連線</div><div id="bag"></div></div>
+  <div id="tr"><div id="world" class="chip">連線到世界…</div><div id="link" class="chip">手機未連線</div><div id="wallet"><b id="gold">0</b> 金幣<span id="frag"></span><em id="pickName">鐵鎬</em></div><div id="bag"></div><div id="region" class="chip hidden"></div></div>
   <div id="cross"></div>
   <div id="arrow"><i></i><span>礦的閃光</span></div>
   <div id="guide"><div class="gt">怎麼挖礦</div><ol id="steps"></ol></div>
   <div id="toast"></div>
   <div id="hitflash"></div><div id="bigHit"></div><div id="prog"></div>
   <div id="dust" class="hidden"><b>拿起手機吹氣，把礦上的岩灰吹掉</b><span>吹乾淨多拿一顆</span><div class="bar"><i id="dustBar"></i></div></div>
+  <div id="station" class="hidden"></div>
+  <div id="news"></div>
   <div id="hint">手機：搖桿上下走、左右轉・揮下去＝挖・歸零＝回正前方</div>
 </div>
 <div id="pair">
@@ -38,6 +41,7 @@
 <script src="js/link.js"></script>
 <script src="js/grotto.js"></script>
 <script src="js/world.js"></script>
+<script src="js/forgeui.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

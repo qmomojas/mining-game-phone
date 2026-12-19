@@ -55,3 +55,17 @@
 | `carve` | `x`, `y`, `z`, `R`, `pw`, `ry`, `mined` | 挖了一鎬。數字先取到小數第二位再挖，跟大家重播的完全一樣。伺服器會檢查範圍，每秒最多 8 鎬 |
 
 注意：目前挖到多少礦是由客戶端回報。之後要改成伺服器用同一份 world.js 重算，避免作弊。
+
+
+## 玩家與遊戲訊息（世界連線上，2026-12-19 加）
+螢幕 → 世界：
+- `{t:'hello', pid, name}` 報到（pid 存在這台電腦）。回 `{t:'me', me, rules}`。
+- `{t:'pos', x, y, z, yaw, sw, tier}` 位置，轉給其他人 `{t:'pos', id, name, ...}`；離開時其他人收到 `{t:'gone', id}`。
+- `{t:'carve', ..., mined}` 回 `{t:'ack', n, mined, got, dust, me}`：伺服器記帳，稀有礦會發岩灰 `dust:{id, t}`。
+- `{t:'blow', id, ok}` 吹灰結果 → `{t:'blown', ore, ok, me}`。
+- `{t:'sell', ore, n|'all'}` → `{t:'sold', ore, n, gold, me}` 或 `{err}`。
+- `{t:'forge', a:'start'|'cut'|'edge'|'hammer'|'quench'|'abort', ...}` → `{t:'forged', a, ..., me}`；錘擊結果 `{ok, q, attrName, next}` 或 `{boom, frag}`。
+- 全服：`{t:'news', txt}`、`{t:'region', next, left}`（新礦區）。
+手機 ↔ 螢幕（房間連線）：
+- 螢幕 → 手機 `{t:'me', me, rules, station, forge, region}`：手機畫錢包和站點面板。
+- 手機 → 螢幕 `{t:'act', a:'sell'|'forgeStart'|'forgeResume'|'quench'|'abort'|'region', ...}`：螢幕確認站在站點旁邊後轉給世界。

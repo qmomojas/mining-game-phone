@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
-import {PAGE, PER, WORLD_RADIUS, validWorldId, newMeta, cleanCarve, rateOk} from '../worker/worldlog.js';
+import {PAGE, PER, WORLD_RADIUS, validWorldId, newMeta} from '../worker/worldlog.js';
+import {worldMessage, ensureCap} from '../worker/worldcore.js';
 
 const ROOT = path.resolve(path.dirname(url.fileURLToPath(import.meta.url)), '../web');
 const PORT = +process.argv[2] || 8787;
@@ -61,24 +62,31 @@ function world(id) {
   let w = worlds.get(id); if (w) return w;
   const f = path.join(DATA, `world-${id}.json`);
   let saved = null; try { saved = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) {}
-  w = {meta:saved ? saved.meta : newMeta(id), log:saved ? saved.log : [], socks:new Set(), f, t:null};
-  w.save = () => { clearTimeout(w.t); w.t = setTimeout(() => { fs.mkdirSync(DATA, {recursive:true}); fs.writeFileSync(f, JSON.stringify({meta:w.meta, log:w.log})); }, 300); };
-  if (!saved) w.save();
+  w = {meta:saved ? saved.meta : newMeta(id), log:saved ? saved.log : [], players:(saved && saved.players) || {}, socks:new Set(), f, t:null};
+  w.save = () => { clearTimeout(w.t); w.t = setTimeout(() => { fs.mkdirSync(DATA, {recursive:true}); fs.writeFileSync(f, JSON.stringify({meta:w.meta, log:w.log, players:w.players})); }, 300); };
+  if (ensureCap(w.meta) || !saved) w.save();
   worlds.set(id, w); return w;
 }
 function joinWorld(id, me) {
   const w = world(id), m = w.meta, players = () => { const o = JSON.stringify({t:'players', n:w.socks.size}); for (const s of w.socks) s.send(o); };
   w.socks.add(me);
-  me.send(JSON.stringify({t:'world', id:m.id, seed:m.seed, radius:WORLD_RADIUS, created:m.created, n:m.n, mined:m.mined}));
+  me.send(JSON.stringify({t:'world', id:m.id, seed:m.seed, radius:WORLD_RADIUS, created:m.created, n:m.n, mined:m.mined, cap:m.cap, next:m.next || null}));
   for (let i = 0; i * PAGE * PER < w.log.length; i++) me.send(JSON.stringify({t:'log', page:i, c:w.log.slice(i * PAGE * PER, (i + 1) * PAGE * PER)}));
   me.send(JSON.stringify({t:'ready', n:m.n})); players();
-  const st = {};
-  return {msg(txt) { let x; try { x = JSON.parse(txt); } catch (e) { return; } if (x.t === 'ping') return me.send('{"t":"pong"}');
-      if (x.t !== 'carve' || !rateOk(st, Date.now())) return; const v = cleanCarve(x); if (!v) return;
-      w.log.push(...v.c); m.n++; for (let i = 1; i <= 4; i++) m.mined[i] += v.mined[i]; w.save();
-      const out = JSON.stringify({t:'carve', c:v.c, n:m.n, mined:m.mined}); for (const s of w.socks) if (s !== me) s.send(out);
-      me.send(JSON.stringify({t:'ack', n:m.n, mined:m.mined})); },
-    bye() { w.socks.delete(me); players(); }};
+  const conn = {}, clone = o => o && JSON.parse(JSON.stringify(o));
+  const io = {meta:m, me:conn,
+    getPlayer: async pid => clone(w.players[pid]), savePlayer: async p => { w.players[p.pid] = clone(p); w.save(); },
+    append: async v => { w.log.push(...v.c); m.n++; for (let i = 1; i <= 4; i++) m.mined[i] += v.mined[i]; w.save(); },
+    saveMeta: async () => w.save(),
+    send: o => me.send(JSON.stringify(o)),
+    toOthers: o => { const t = JSON.stringify(o); for (const s of w.socks) if (s !== me) s.send(t); },
+    toAll: o => { const t = JSON.stringify(o); for (const s of w.socks) s.send(t); }};
+  let q = Promise.resolve();
+  return {msg(txt) { if (txt.length > 2048) return; let x; try { x = JSON.parse(txt); } catch (e) { return; } // 只有本機開發伺服器：測試用直接給礦和金幣（正式的 Cloudflare 伺服器沒有這個）
+      if (x.t === 'dev-give' && conn.pid) { q = q.then(async () => { const p = await io.getPlayer(conn.pid); if (!p) return; for (let t = 1; t <= 4; t++) p.ore[t] += x.ore | 0; p.gold += x.gold | 0; await io.savePlayer(p); io.send({t:'me', me:(await import('../worker/game.js')).view(p)}); }); return; }
+      if (x.t === 'dev-dust' && conn.pid) { q = q.then(async () => { const p = await io.getPlayer(conn.pid); if (!p) return; p.dust = {id:Math.floor(Math.random() * 1e9), t:x.ore | 0 || 2, exp:Date.now() + 8000}; await io.savePlayer(p); io.send({t:'ack', n:m.n, mined:m.mined, dust:{id:p.dust.id, t:p.dust.t}}); }); return; }
+      q = q.then(() => worldMessage(io, x)).catch(e => console.error(e)); },
+    bye() { w.socks.delete(me); players(); if (conn.pid) { const t = JSON.stringify({t:'gone', id:conn.pid}); for (const s of w.socks) s.send(t); } }};
 }
 function handshake(req, socket) {
   const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');

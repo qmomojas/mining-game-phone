@@ -24,8 +24,8 @@ export function cleanCarve(m) {
   return {c:[x, y, z, R, pw, ry], mined};
 }
 
-// 每個連線的頻率限制：每秒最多 8 鎬（人揮不了更快）
+// 每個連線的頻率限制：每秒最多 16 筆挖掘（一鎬最多會挖 4 團：坑口、貼地、往礦心兩團）
 export function rateOk(st, now) {
   if (!st.t || now - st.t > 1000) { st.t = now; st.n = 0; }
-  return ++st.n <= 8;
+  return ++st.n <= 16;
 }

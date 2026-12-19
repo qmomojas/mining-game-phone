@@ -45,6 +45,7 @@
       else if (m.hard) { Feel.play('hard'); Feel.buzz(80); } else Feel.play('rubble');
     }
     if (m.t === 'prox') prox = +m.d;
+    if (m.t === 'me') renderPanel(m);
     if (m.t === 'dust') dustStart(m);
     if (m.t === 'mode') { mode = m.mode; }
   }
@@ -131,6 +132,34 @@
   // 測試用：點一下就送一次往下劈（用來確認連線和挖掘，正式玩法還是揮手機）
   $('tapDig').onclick = () => { net && net.send({t:'g', type:'swing', dir:'down', s:0.8}); flash('揮鎬！', '（按鈕測試）'); Feel.unlock(); Feel.play('swing', 0.8); Feel.buzz(15); };
 
+  // ---- 錢包和站點面板：收購站賣礦、鍛造坊選材／淬火／放棄、新礦區 ----
+  let ST = null;
+  const act = m => { net && net.send(Object.assign({t:'act'}, m)); Feel.buzz(10); };
+  function renderPanel(m) {
+    ST = m; const me = m.me, R = m.rules, el = $('panel'); if (!me) return;
+    $('pGold').textContent = me.gold; $('pFrag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pPick').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
+    let h = '';
+    if (m.station === 'sell' && R) {
+      h = '<h3>收購站</h3>' + [1, 2, 3, 4].map(t => `<div class="row"><span class="nm">${R.names[t]} × ${me.ore[t]}</span><span>${R.price[t]} 金/顆</span><button data-a="sell" data-ore="${t}" data-n="1" ${me.ore[t] ? '' : 'disabled'}>賣 1</button><button class="go" data-a="sell" data-ore="${t}" data-n="all" ${me.ore[t] ? '' : 'disabled'}>全賣</button></div>`).join('');
+    } else if (m.station === 'forge' && R) {
+      const f = me.forge;
+      if (m.forge === 'hammer') h = `<h3>錘擊附魔 +${f ? f.q : 0}</h3><p class="fine">光圈縮到中間時劈下去。下一錘爆炸機率約 ${f ? Math.round(f.fail * 100) : 0}%。<br>爆了材料全沒、退四分之一當碎片。</p><button class="go" data-a="quench">淬火（收手、鎖定）</button><button data-a="abort">放棄這把</button>`;
+      else if (m.forge === 'cut') h = '<h3>切割輪廓</h3><p class="fine">手機像方向盤左右傾，讓火花沿著大螢幕的白線走。往裡切太深會永久缺一塊。</p>';
+      else if (m.forge === 'edge') h = '<h3>開刃研磨</h3><p class="fine">手機左右轉＝砂輪位置，頂端往前壓＝壓力。太燙會裂開，抬起來降溫。</p>';
+      else if (m.forge === 'quench') h = '<h3>淬火定型</h3><p class="fine">把手機頂端朝下插進水桶，拿穩 1 秒。</p>';
+      else if (f) h = `<h3>鍛造坊</h3><p class="fine">你有一把鍛到一半的${R.material[f.mat].name}（+${f.q}）。</p><button class="go" data-a="forgeResume">繼續鍛造</button><button data-a="abort">放棄（退碎片）</button>`;
+      else h = '<h3>鍛造坊・選鋼胚</h3><p class="fine">鋼胚的礦決定鎬的等級；碎片可以抵金幣。</p>' + [1, 2, 3, 4].map(t => { const mt = R.material[t], can = me.ore[t] >= mt.ore && me.gold + me.frag >= mt.gold;
+        return `<div class="row"><span class="nm">${mt.name}<br><small>${mt.ore} 顆${R.names[t]}＋${mt.gold} 金</small></span><button class="go" data-a="forgeStart" data-mat="${t}" ${can ? '' : 'disabled'}>鍛造</button></div>`; }).join('');
+    }
+    if (m.region) h += `<button class="go" data-a="region">前往新礦區「${m.region}」</button>`;
+    el.innerHTML = h; el.classList.toggle('hidden', !h);
+  }
+  $('panel').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; const d = b.dataset;
+    if (d.a === 'sell') act({a:'sell', ore:+d.ore, n:d.n === 'all' ? 'all' : +d.n});
+    else if (d.a === 'forgeStart') act({a:'forgeStart', mat:+d.mat});
+    else if (d.a === 'abort') { if (confirm('放棄這把？會退回四分之一的價值當碎片')) act({a:'abort'}); }
+    else act({a:d.a}); });
+
   // ---- 卡住了：按住 1 秒回大廳（按住才算，避免揮的時候誤觸）----
   (() => { const b = $('home'); let tm = null;
     const on = e => { e.preventDefault(); b.classList.add('hold'); tm = setTimeout(() => { tm = null; b.classList.remove('hold'); net && net.send({t:'home'}); flash('回到大廳', ''); Feel.buzz(40); }, 1000); };
@@ -168,5 +197,5 @@
   function stopRec() { const data = rec; rec = null; $('rec').textContent = '錄 5 秒動作傳到電腦'; for (let i = 0; i < data.length; i += 80) net && net.send({t:'rec', part:i / 80, last:i + 80 >= data.length, d:data.slice(i, i + 80)}); flash('已傳到電腦', `${data.length} 筆感測`); }
 
   // 測試用：讓自動測試直接灌感測資料
-  window.__phone = {get q0() { return q0; }, rel:() => qNow && q0 ? qmul(qinv(q0), qNow) : null, orient:(a, b, g) => { orient = {a, b, g, ok:true}; qNow = quatOf(a, b, g); if (!q0) calibrate(); lastLook = 0; sendLook(performance.now()); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }, get dust() { return dust; }, get prox() { return prox; }};
+  window.__phone = {get q0() { return q0; }, rel:() => qNow && q0 ? qmul(qinv(q0), qNow) : null, orient:(a, b, g) => { orient = {a, b, g, ok:true}; qNow = quatOf(a, b, g); if (!q0) calibrate(); lastLook = 0; sendLook(performance.now()); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }, get dust() { return dust; }, get prox() { return prox; }, get panel() { return ST; }};
 })();

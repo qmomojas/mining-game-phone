@@ -180,7 +180,7 @@
   function strike(sw) {
     // 用手機的時候：打擊方向＝揮之前瞄的方向（視角目標），不是揮到一半鏡頭還在回彈的方向
     const aimNow = () => phoneLive() ? new T.Vector3(0, 0, -1).applyEuler(new T.Euler(aim.pitchT, aim.yawT, 0, 'YXZ')) : aimDir();
-    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimNow(), 4.4), dir = aimNow(), snapB = null, pwB = 1;
+    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimNow(), 4.4), dir = aimNow(), snapB = null, pwB = 1, hardOre = false;
     // 吸附礦的閃光：準星附近（30° 內）、伸手可及（4.6 m）的閃光優先，手機揮鎬很難精準瞄準
     { const best = snapGlint(o, aimNow());
       if (best) { const h = W.raycast(o, best.v, best.d + 0.6); if (h) { hit = h; dir = best.v; snapB = best.b; } } }
@@ -193,14 +193,17 @@
     const q2 = v => Math.round(v * 100) / 100, ry = sw.dir === 'side' ? 0.9 : 0.7;
     // 打在礦上（閃光）：裂痕累積到 100% 礦才碎開。快劈一下就碎，慢劈要好幾下；越稀有越硬（2026-12-19 使用者：快慢要有不同敲擊進度）
     let prog = null, broke = false;
-    if (snapB) { const k = blobKey(snapB), dmg = (0.25 + 0.75 * s * s) * ORE_TOUGH[snapB.t];
+    const PS = stats(), tooHard = snapB && PS.tier < (PS.need || [0, 0, 0, 2, 3])[snapB.t];
+    if (tooHard) snapB = null, hardOre = true;   // 鎬不夠好：這種礦挖不動，當成一般岩壁
+    if (snapB) { const k = blobKey(snapB), tough = ORE_TOUGH[snapB.t] + PS.sharp * Math.max(0, 1.3 - ORE_TOUGH[snapB.t]), dmg = (0.25 + 0.75 * s * s) * tough * PS.power;
       prog = Math.min(1, (oreHP.get(k) || 0) + dmg); broke = prog >= 0.999;
       if (broke) oreHP.delete(k); else oreHP.set(k, prog);
       crack(k, hit.p, dir, prog, snapB.t, broke); }
     // 岩壁：挖掉的大小跟力道成正比（慢劈只敲下一小塊，用力劈一大塊）
-    let R = 0.75 + 0.6 * s, pw = 1.3 + 2.2 * s; if (sw.dir === 'side') R *= 1.1;
+    let R = (0.75 + 0.6 * s) * (1 + PS.wide), pw = Math.min(7.5, (1.3 + 2.2 * s) * PS.power); if (sw.dir === 'side') R *= 1.1; R = Math.min(2.1, R);
     const pts = [hit.p.clone().addScaledVector(dir, 0.1)];
     if (snapB && !broke) { R = 0.55; pw = 1.0; }           // 礦還沒碎：只敲下表面一點碎石
+    if (hardOre) { R = 0.5; pw = 0.6; }                     // 鎬不夠好：只敲下一點表面
     // 礦碎開：從打到的岩面朝礦心連挖一條短坑（每 0.9 m 一團，最多 3 團），力道依礦的硬度加強；坑口就在你打的地方
     if (snapB && broke) { R = 1.2; pw = 2.9; const to = new T.Vector3(snapB.x, snapB.y, snapB.z).sub(hit.p), L = to.length(), depth = Math.min(2.6, Math.max(0.1, L - snapB.rad * 0.5));
       if (L > 0.01) { to.normalize(); for (let d = 0.9; d < depth + 0.45 && pts.length < 3; d += 0.9) pts.push(hit.p.clone().addScaledVector(to, Math.min(d, depth))); }
@@ -216,16 +219,18 @@
       r.solid += ri.solid; r.hard += ri.hard; ri.mined.forEach((v, t) => r.mined[t] += v); });
     if (r.solid) tut.dug = true;
     if (snapB && !r.solid && !r.hard) { deadBlobs.add(blobKey(snapB)); glintT = 0; }   // 這顆礦挖不到：馬上換下一個閃光
-    window.__strikes = (window.__strikes || 0) + 1; (window.__strikeT = window.__strikeT || []).push([Math.round(performance.now()), sw.kind, sw.dir]); window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined, feet:+P.pos.y.toFixed(2), pts:pts.map(c => +c.y.toFixed(2)), blob:snapB ? [+snapB.y.toFixed(2), +snapB.rad.toFixed(2), +new T.Vector3(snapB.x, snapB.y, snapB.z).distanceTo(P.pos).toFixed(2)] : null};
+    mySwing = 1; window.__strikes = (window.__strikes || 0) + 1; (window.__strikeT = window.__strikeT || []).push([Math.round(performance.now()), sw.kind, sw.dir]); window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined, feet:+P.pos.y.toFixed(2), pts:pts.map(c => +c.y.toFixed(2)), blob:snapB ? [+snapB.y.toFixed(2), +snapB.rad.toFixed(2), +new T.Vector3(snapB.x, snapB.y, snapB.z).distanceTo(P.pos).toFixed(2)] : null};
     impact(hit.p, dir, s, broke);
     burst(hit.p, r, s);
     let got = 0, gotT = 0;
-    for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.ceil(bagCells[t] / 2) - bag[t]; /* 挖到一點礦就算一顆，不用敲兩下才進背包 */ if (n > 0) { bag[t] += n; got += n; gotT = t; } }
+    // 這一下挖到幾顆：先在本機估（馬上有回饋），背包的正式數字以伺服器回的為準（setMe）
+    for (let t = 1; t <= 4; t++) if (r.mined[t]) { const est = Math.ceil((bagCells[t] + r.mined[t]) / 2) - Math.ceil(bagCells[t] / 2); bagCells[t] += r.mined[t]; if (est > 0) { got += est; gotT = t; if (!WI.online) bag[t] += est; } }
     const [near, nt] = W.oreProx(hit.p.x, hit.p.y, hit.p.z);
     sfx('hit', s);
     if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); tut.ore = true;
-      if (gotT >= 2 && phoneLive() && !dust) startDust(gotT); }   // 比較稀有的礦（翠晶以上）上面蓋著岩灰：手機吹氣吹乾淨多拿一顆
+      if (gotT >= 2 && phoneLive() && !dust && !WI.online) startDust(gotT); }   // 連線時岩灰由伺服器發（ack 裡的 dust）   // 比較稀有的礦（翠晶以上）上面蓋著岩灰：手機吹氣吹乾淨多拿一顆
     else if (prog != null && !broke) { sfx('crack', prog); toast(`${ORE[snapB.t].name}・裂開 ${Math.round(prog * 100)}%${s < 0.45 ? '（劈快一點，一下裂更多）' : ''}`, ORE[snapB.t].hex); }
+    else if (hardOre) { const nb = snapGlint(o, aimNow()), t = nb && nb.b ? nb.b.t : 3; toast(`${ORE[t].name}太硬了：要${t >= 4 ? '熔晶鎬' : '翠晶鎬'}以上才挖得動（到大廳鍛造坊打一把）`, ORE[t].hex); sfx('clank'); }
     else if (r.hard) { toast('底岩，挖不動', 0x8fa6c4); sfx('clank'); }
     else if (!r.solid) { toast('地面挖不下去：往前面的岩壁挖', 0x8fa6c4); sfx('clank'); }
     else if (near < 2.5 && !hinted) { hinted = true; toast('碎石帶著光…附近有礦', ORE[nt].hex); }
@@ -298,12 +303,16 @@
   const lookBase = {yaw:P.yaw, pitch:P.pitch}; let recBuf = [];
   function onMsg(m) {
     if (m.t === 'hello') setPad(!!m.peer);
-    else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; } }
+    else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; setTimeout(tellPhone, 300); } }
     else if (m.t === 'blowp' && dust && m.id === dust.id) $('dustBar').style.width = Math.round(Math.max(0, Math.min(1, +m.p || 0)) * 100) + '%';
+    else if (m.t === 'blow' && dust && m.id === dust.id && WI.online) worldNet.send({t:'blow', id:m.id, ok:!!m.ok});   // 伺服器決定給不給
     else if (m.t === 'blow' && dust && m.id === dust.id) { const t = dust.t; dust = null; $('dust').classList.add('hidden');
       if (m.ok) { bag[t] += 1; renderBag(); toast(`吹乾淨了！${ORE[t].name} +1`, ORE[t].hex); sfx('ore'); } else toast('岩灰沒吹掉，這顆就算了', 0x8fa6c4); }
     else if (m.t === 'home') { P.pos.set(0, 0.05, 6); P.vel.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; P.pitch = aim.pitchT = 0; eyeY = null; toast('回到大廳', 0x3ef2d0); }
     else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
+    else if (m.t === 'act' && m.a === 'region') goRegion();
+    else if (m.t === 'act') act(m);
+    else if (m.t === 'g' && fui.step) forgeGesture(m);   // 鍛造中：劈＝錘一下
     else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
       if (phoneLive()) { strike({kind, dir, s}); startHold(performance.now()); aim.holdUntil = Math.max(aim.holdUntil || 0, performance.now() + 200); aim.armed = true; /* 真的揮了：鎖視角到手舉回來 */ }
@@ -340,7 +349,7 @@
   let glintT = 0, nearest = null;
   let dust = null, dustId = 0, proxSent = {d:-9, t:0};
   const deadBlobs = new Set(), blobKey = b => `${b.x.toFixed(1)},${b.y.toFixed(1)},${b.z.toFixed(1)}`;
-  function startDust(t) { dust = {id:++dustId, t, until:performance.now() + 5600}; net && net.send({t:'dust', id:dust.id, ore:t}); $('dustBar').style.width = '0%'; $('dust').classList.remove('hidden'); }
+  function startDust(t, id) { dust = {id:id ?? ++dustId, t, until:performance.now() + 5600}; net && net.send({t:'dust', id:dust.id, ore:t}); $('dustBar').style.width = '0%'; $('dust').classList.remove('hidden'); }
   function sendProx() {   // 最近的礦閃光有多近：手機用來「滴滴」提示
     if (!net || !padOn) return; const d = nearest ? Math.round(nearest.d * 10) / 10 : -1, now = performance.now();
     if (Math.abs(d - proxSent.d) >= 0.2 || now - proxSent.t > 2000) { proxSent = {d, t:now}; net.send({t:'prox', d}); }
@@ -392,7 +401,7 @@
   const WORLD_ID = ((new URLSearchParams(location.search).get('world')) || 'w1').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'w1';
   const WI = {online:false, seed:0, n:0, mined:[0, 0, 0, 0, 0], players:0, applied:0}, pending = [];
   function replayFlat(c, from = 0) { for (let i = from * 6; i + 5 < c.length; i += 6) W.replay(new T.Vector3(c[i], c[i + 1], c[i + 2]), c[i + 3], c[i + 4], c[i + 5]); }
-  function boot(seed) { W = MineWorld.makeWorld(scene, {seed}); for (const [c, from] of pending) replayFlat(c, from); pending.length = 0; W.stream(P.pos, 1e9); renderWorld(); }
+  function boot(seed) { W = MineWorld.makeWorld(scene, {seed}); for (const [c, from] of pending) replayFlat(c, from); pending.length = 0; W.stream(P.pos, 1e9); renderWorld(); buildStations(); }
   function applyLog(c, firstIndex) {        // 只套用還沒套過的（重連時伺服器會整份重送）
     const n = c.length / 6, skip = Math.max(0, WI.applied - firstIndex); if (skip >= n) return;
     if (W) replayFlat(c, skip); else pending.push([c, skip]); WI.applied = firstIndex + n;
@@ -403,16 +412,31 @@
       if (W && WI.online && seed !== WI.seed) { location.reload(); return; }   // 世界被換掉了
       if (W && !WI.online) { location.reload(); return; }                        // 先前離線用了本機種子：改連正式世界
       WI.online = true; WI.seed = seed; WI.n = m.n; WI.mined = m.mined || WI.mined;
+      worldNet.send({t:'hello', pid:PID, name:localStorage.getItem('name') || ''});
+      if (m.next) showRegion(m.next);
     }
+    else if (m.t === 'me') { RULES = m.rules || RULES; setMe(m.me); }
+    else if (m.t === 'sold') { setMe(m.me); if (m.err) toast(m.err, 0xff7a4a); else { toast(`賣出 ${m.n} 顆${ORE[m.ore].name}：+${m.gold} 金幣`, 0xffe7a8); sfx('ore'); bigText(`+${m.gold}`); } }
+    else if (m.t === 'blown') { setMe(m.me); dust = null; $('dust').classList.add('hidden'); if (m.ok) { toast(`吹乾淨了！${ORE[m.ore || 1].name} +1`, ORE[m.ore || 1].hex); sfx('ore'); } else toast('岩灰沒吹掉，這顆就算了', 0x8fa6c4); }
+    else if (m.t === 'forged') onForged(m);
+    else if (m.t === 'news') news(m.txt);
+    else if (m.t === 'region') showRegion(m.next);
+    else if (m.t === 'pos') onPos(m);
+    else if (m.t === 'gone') { const o = others.get(m.id); if (o) { scene.remove(o.g); others.delete(m.id); } }
     else if (m.t === 'log' && Array.isArray(m.c)) applyLog(m.c, m.page * 1500);
     else if (m.t === 'ready') { if (!W) boot(WI.seed); WI.applied = Math.max(WI.applied, m.n); renderWorld(); }
     else if (m.t === 'carve' && Array.isArray(m.c) && W) { if (m.n > WI.applied) { replayFlat(m.c); WI.applied = m.n; } WI.n = m.n; WI.mined = m.mined || WI.mined; renderWorld(); }
-    else if (m.t === 'ack') { WI.n = m.n; WI.applied = Math.max(WI.applied, m.n); WI.mined = m.mined || WI.mined; renderWorld(); }
+    else if (m.t === 'ack') { WI.n = m.n; WI.applied = Math.max(WI.applied, m.n); WI.mined = m.mined || WI.mined; renderWorld();
+      if (m.me) setMe(m.me);
+      if (m.dust && phoneLive() && !dust) startDust(m.dust.t, m.dust.id); }
     else if (m.t === 'players') { WI.players = m.n; renderWorld(); }
   }, st => { if (st !== 'open') { WI.players = 0; renderWorld(); } });
   // 連不到伺服器（例如只開靜態檔）：5 秒後用本機固定的種子單機玩，挖掘不會保存
   setTimeout(() => { if (W) return; let s = +localStorage.getItem('offline-seed'); if (!s) { s = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) || 1; localStorage.setItem('offline-seed', s); } WI.seed = s; boot(s); }, 5000);
   function shareCarve(c, R, pw, ry, mined) { if (WI.online) worldNet.send({t:'carve', x:c.x, y:c.y, z:c.z, R, pw, ry, mined}); }
+  function showRegion(next) { const el = $('region'); el.textContent = `新礦區「${next}」開放了・手機上可以前往`; el.classList.remove('hidden'); REGION = next; tellPhone(); }
+  let REGION = null;
+  function goRegion() { if (REGION) location.href = location.pathname + '?world=' + encodeURIComponent(REGION) + (new URLSearchParams(location.search).get('art') ? '&art=' + new URLSearchParams(location.search).get('art') : ''); }
   function renderWorld() {
     const el = $('world'); if (!el) return;
     const total = WI.mined.slice(1).reduce((a, b) => a + b, 0);
@@ -420,6 +444,136 @@
     el.className = 'chip' + (WI.online ? ' ok' : '');
   }
   renderWorld();
+
+
+  // ================= 經濟、站點、鍛造、多人（伺服器決定結果：worker/game.js） =================
+  // 玩家身分：先用這台電腦記住（docs/decisions/0006）
+  const PID = (() => { let p = localStorage.getItem('pid'); if (!/^[a-z0-9]{16}$/.test(p || '')) { p = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join(''); localStorage.setItem('pid', p); } return p; })();
+  let ME = null, RULES = null;
+  const DEF_STATS = {tier:0, power:1, sharp:0, luck:0, wide:0, need:[0, 0, 0, 2, 3]};
+  const stats = () => (ME && ME.stats) || DEF_STATS;
+  function setMe(me) {
+    if (!me) return; ME = me;
+    for (let t = 1; t <= 4; t++) bag[t] = me.ore[t]; renderBag();
+    $('gold').textContent = me.gold; $('frag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pickName').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
+    tellPhone();
+  }
+  function tellPhone() { net && padOn && net.send({t:'me', me:ME, rules:RULES, station:station.kind, forge:fui.step, region:REGION}); }
+  function news(txt) { const d = document.createElement('div'); d.textContent = txt; $('news').appendChild(d); setTimeout(() => d.remove(), 6200); }
+
+  // ---- 站點：大廳裡的收購站和鍛造坊（暫用簡單模型，正式模型由 3D 美術做，見 docs/art-style/town-brief.md）----
+  const STATIONS = [
+    {kind:'sell', name:'收購站', x:3.4, z:2.2, color:0xd9a441, tip:'在手機上選要賣的礦'},
+    {kind:'forge', name:'鍛造坊', x:-3.4, z:2.2, color:0xff7a3d, tip:'在手機上選鋼胚，開始鍛造'},
+  ];
+  function groundAt(x, z) { for (let y = 4; y > -12; y -= 0.05) if (W.sample(x, y, z) > 0.02) return y; return 0; }
+  function label(txt, color) { const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d'); g.font = '700 34px system-ui'; g.textAlign = 'center'; g.fillStyle = 'rgba(12,16,24,.75)'; g.fillRect(0, 6, 256, 52); g.fillStyle = color; g.fillText(txt, 128, 44);
+    const s = new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c), depthWrite:false})); s.scale.set(1.6, 0.4, 1); return s; }
+  function buildStations() {
+    for (const st of STATIONS) {
+      const y = groundAt(st.x, st.z), g = new T.Group(); g.position.set(st.x, y, st.z); st.y = y;
+      const wood = new T.MeshStandardMaterial({color:0x7a5235, roughness:0.9}), metal = new T.MeshStandardMaterial({color:0x5d646b, roughness:0.5, metalness:0.6});
+      if (st.kind === 'sell') {
+        const desk = new T.Mesh(new T.BoxGeometry(1.8, 0.9, 0.7), wood); desk.position.y = 0.45; g.add(desk);
+        const scale = new T.Mesh(new T.CylinderGeometry(0.22, 0.22, 0.04, 16), metal); scale.position.set(0.4, 0.95, 0); g.add(scale);
+        for (let i = 0; i < 4; i++) { const ore = new T.Mesh(new T.OctahedronGeometry(0.1), new T.MeshStandardMaterial({color:ORE[i + 1].hex, emissive:ORE[i + 1].hex, emissiveIntensity:0.6})); ore.position.set(-0.6 + i * 0.22, 0.98, 0.1); g.add(ore); }
+      } else {
+        const anvil = new T.Mesh(new T.BoxGeometry(0.8, 0.35, 0.36), metal); anvil.position.y = 0.75; g.add(anvil);
+        const foot = new T.Mesh(new T.BoxGeometry(0.4, 0.6, 0.3), metal); foot.position.y = 0.3; g.add(foot);
+        const fur = new T.Mesh(new T.CylinderGeometry(0.55, 0.7, 1.3, 12), new T.MeshStandardMaterial({color:0x4a3a32, roughness:1})); fur.position.set(-1.1, 0.65, -0.3); g.add(fur);
+        const fire = new T.Mesh(new T.SphereGeometry(0.28, 12, 8), new T.MeshBasicMaterial({color:0xff8a3d})); fire.position.set(-1.1, 1.05, 0.05); g.add(fire); st.fire = fire;
+        const light = new T.PointLight(0xff8a3d, 1.6, 7); light.position.set(-1.0, 1.4, 0.3); g.add(light); st.light = light;
+      }
+      const post = new T.Mesh(new T.CylinderGeometry(0.04, 0.04, 2.2, 6), wood); post.position.set(0.9, 1.1, -0.3); g.add(post);
+      const sign = label(st.name, '#' + st.color.toString(16).padStart(6, '0')); sign.position.set(0.9, 2.35, -0.3); g.add(sign);
+      scene.add(g); st.g = g;
+    }
+  }
+  const station = {kind:null};
+  function stepStations(dt) {
+    let near = null;
+    for (const st of STATIONS) { if (!st.g) continue; if (st.fire) { st.fire.scale.setScalar(1 + Math.sin(clock * 9) * 0.08); st.light.intensity = 1.4 + Math.sin(clock * 13) * 0.25; }
+      if (Math.hypot(P.pos.x - st.x, P.pos.z - st.z) < 2.6 && Math.abs(P.pos.y - st.y) < 2) near = st; }
+    const kind = near ? near.kind : null;
+    if (kind !== station.kind) { station.kind = kind; const el = $('station');
+      if (near) { el.innerHTML = `${near.name}<small>${near.tip}</small>`; el.classList.remove('hidden'); } else el.classList.add('hidden');
+      if (!near && fui.step) toast('離開鍛造坊：鍛造先暫停，回來可以繼續', 0xffb347), closeForge();
+      tellPhone(); }
+  }
+
+  // ---- 手機面板的動作 → 世界伺服器 ----
+  function act(m) {
+    if (!WI.online) { toast('連不到世界伺服器，現在不能交易', 0xff7a4a); return; }
+    if (m.a === 'sell' && station.kind === 'sell') worldNet.send({t:'sell', ore:m.ore, n:m.n});
+    else if (station.kind !== 'forge') toast('要站在鍛造坊旁邊', 0xffb347);
+    else if (m.a === 'forgeStart') worldNet.send({t:'forge', a:'start', mat:m.mat});
+    else if (m.a === 'forgeResume' && ME && ME.forge) openForge(ME.forge.step);
+    else if (m.a === 'quench' && fui.step === 'hammer') { fui.begin('quench'); fq0 = aim.tq.clone(); tellPhone(); }
+    else if (m.a === 'abort') { worldNet.send({t:'forge', a:'abort'}); }
+  }
+
+  // ---- 鍛造：大螢幕疊層（web/js/forgeui.js），結果由伺服器擲骰 ----
+  const fui = ForgeUI.make($('forgeCv')); let fq0 = new T.Quaternion();
+  function openForge(step) { const f = ME && ME.forge; fui.begin(step, step === 'hammer' && f ? {q:f.q, fail:f.fail} : {}); fq0 = aim.tq.clone(); P.move = P.turn = 0; tellPhone(); }
+  function closeForge() { fui.close(); tellPhone(); }
+  function forgeRel() { const r = fq0.clone().invert().multiply(aim.tq), e = new T.Euler().setFromQuaternion(r, 'YXZ'); return {yaw:e.y, pitch:e.x, roll:e.z}; }
+  function stepForge(dt) {
+    if (!fui.step) return;
+    fui.input({rel:forgeRel()});
+    const ev = fui.frame(dt); if (!ev) return;
+    if (ev.step === 'cut') worldNet.send({t:'forge', a:'cut', acc:ev.acc, notch:ev.notch});
+    else if (ev.step === 'edge') worldNet.send({t:'forge', a:'edge', acc:ev.acc, cracks:ev.cracks});
+    else if (ev.step === 'quench') worldNet.send({t:'forge', a:'quench'});
+  }
+  function forgeGesture(m) { const ev = fui.input({gesture:{s:+m.s || 0.7}}); if (ev && ev.step === 'hammer') { worldNet.send({t:'forge', a:'hammer', prec:ev.prec}); sfx('hit', 0.9); shake = 0.05; } }
+  function onForged(m) {
+    setMe(m.me);
+    if (m.err) { toast(m.err, 0xff7a4a); if (m.a === 'hammer') fui.result({}); return; }
+    if (m.a === 'start') { toast(`開始鍛造：${RULES ? RULES.material[m.me.forge.mat].name : ''}${m.frag ? `（碎片抵了 ${m.frag} 金幣）` : ''}`, 0xffd678); openForge('cut'); }
+    else if (m.a === 'cut') { toast(`輪廓切好了：精準 ${Math.round(m.cut * 100)}%`, 0xffd678); openForge('edge'); }
+    else if (m.a === 'edge') { toast(`開刃完成：${Math.round(m.edge * 100)}%`, 0xffd678); openForge('hammer'); }
+    else if (m.a === 'hammer') { fui.result(m);
+      if (m.boom) { sfx('clank'); shake = 0.2; toast(`💥 爆炸了！退回碎片 ${m.frag}`, 0xff7a4a); setTimeout(closeForge, 1800); }
+      else { sfx('ore'); toast(`+${m.q}・${m.attrName || ''} +1　下一錘爆炸機率 ${Math.round(m.next * 100)}%`, 0xffe7a8); } }
+    else if (m.a === 'quench') { closeForge(); sfx('ore'); toast(`新礦鎬：${m.pick.name}（力量 ${m.stats.power.toFixed(2)}）`, 0xffe7a8); bigText('完成！'); }
+    else if (m.a === 'abort') { closeForge(); toast(`放棄鍛造，退回碎片 ${m.frag}`, 0xffb347); }
+    tellPhone();
+  }
+  function bigText(t) { const big = $('bigHit'); big.textContent = t; big.classList.remove('on'); void big.offsetWidth; big.classList.add('on'); }
+
+  // ---- 多人：別人的位置、名字、手上的鎬 ----
+  const others = new Map(), TIER_COLOR = [0x9aa3ab, 0x3ee8ff, 0x5dff9a, 0xffa63e, 0xff4fd8];
+  function avatar(name, id) {
+    const g = new T.Group(); let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const cloth = new T.MeshStandardMaterial({color:new T.Color().setHSL((h % 360) / 360, 0.45, 0.45), roughness:0.9}), skin = new T.MeshStandardMaterial({color:0xc58c62, roughness:0.8});
+    const body = new T.Mesh(new T.CylinderGeometry(0.26, 0.3, 1.1, 10), cloth); body.position.y = 0.85; g.add(body);
+    const head = new T.Mesh(new T.SphereGeometry(0.2, 12, 10), skin); head.position.y = 1.58; g.add(head);
+    const arm = new T.Group(); arm.position.set(0.3, 1.3, 0); g.add(arm);
+    const handle = new T.Mesh(new T.CylinderGeometry(0.025, 0.025, 0.9, 6), new T.MeshStandardMaterial({color:0x7a5235})); handle.position.set(0, 0.2, -0.3); handle.rotation.x = 1.2; arm.add(handle);
+    const headM = new T.Mesh(new T.BoxGeometry(0.5, 0.06, 0.08), new T.MeshStandardMaterial({color:0x9aa3ab, metalness:0.6, roughness:0.4})); headM.position.set(0, 0.6, -0.48); arm.add(headM);
+    const tag = label(name, '#fff3cf'); tag.position.y = 2.1; tag.scale.set(1.2, 0.3, 1); g.add(tag);
+    scene.add(g); return {g, arm, headM, tag, at:new T.Vector3(), yaw:0, seen:0, sw:0, name};
+  }
+  function onPos(m) {
+    if (m.id === PID) return; let o = others.get(m.id);
+    if (!o) { o = avatar(m.name, m.id); others.set(m.id, o); o.g.position.set(m.x, m.y, m.z); news(`👋 ${m.name} 進到礦坑了`); }
+    o.at.set(m.x, m.y, m.z); o.yaw = m.yaw; o.seen = performance.now(); if (m.sw) o.sw = 1; o.headM.material.color.setHex(TIER_COLOR[m.tier || 0]);
+  }
+  function stepOthers(dt) {
+    const now = performance.now();
+    for (const [id, o] of others) {
+      if (now - o.seen > 8000) { scene.remove(o.g); others.delete(id); continue; }
+      o.g.position.lerp(o.at, 1 - Math.pow(0.002, dt)); let dy = o.yaw - o.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); o.g.rotation.y += dy * Math.min(1, dt * 10);
+      o.sw = Math.max(0, o.sw - dt * 3); o.arm.rotation.x = -Math.sin(o.sw * Math.PI) * 1.4;
+    }
+  }
+  let posT = 0, lastPos = '', mySwing = 0;
+  function sendPos(dt) {
+    if (!WI.online || (posT -= dt) > 0) return; posT = 0.15;
+    const k = [P.pos.x, P.pos.y, P.pos.z, P.yaw].map(v => v.toFixed(2)).join() + (mySwing ? 's' : '');
+    if (k === lastPos && Math.random() > 0.05) return; lastPos = k;
+    worldNet.send({t:'pos', x:P.pos.x, y:P.pos.y, z:P.pos.z, yaw:P.yaw, sw:mySwing, tier:stats().tier}); mySwing = 0;
+  }
 
   // ---- 主迴圈 ----
   const cross = $('cross'), depth = $('depth');
@@ -430,7 +584,9 @@
     if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
     // 頓幀：命中瞬間世界幾乎停住一下（鏡頭照樣震），打到硬東西的「卡」感
     const sdt = hitStop > 0 ? dt * 0.06 : dt; hitStop = Math.max(0, hitStop - dt);
-    stepAim(dt); physics(sdt); W.stream(P.pos, 2);
+    if (fui.step) { P.move = P.turn = 0; } else stepAim(dt);   // 鍛造時畫面不動，手機的轉動都拿去鍛造
+    physics(sdt); W.stream(P.pos, 2);
+    stepStations(dt); stepForge(dt); stepOthers(dt); sendPos(dt);
     shake *= Math.pow(0.002, dt); kick *= Math.pow(0.0008, dt); push *= Math.pow(0.0004, dt);
     eyeY = eyeY === null ? P.pos.y : eyeY + (P.pos.y - eyeY) * Math.min(1, dt * 14);
     cam.position.set(P.pos.x + (Math.random() - 0.5) * shake, eyeY + EYE + (Math.random() - 0.5) * shake, P.pos.z).addScaledVector(pushDir, push);   // 命中時鏡頭往前一頓
@@ -479,5 +635,5 @@
   }
   requestAnimationFrame(frame);
   // 測試用
-  window.__game = {get hot() { return $('cross').classList.contains('hot'); }, P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+  window.__game = {get me() { return ME; }, devGive:(ore, gold) => worldNet.send({t:'dev-give', ore, gold}), devDust:t => worldNet.send({t:'dev-dust', ore:t}), get fuiPhase() { return fui.state && fui.state.step === 'hammer' && !fui.state.wait ? fui.state.phase : null; }, get station() { return station.kind; }, get forgeStep() { return fui.step; }, get others() { return others.size; }, act:m => act(m), get hot() { return $('cross').classList.contains('hot'); }, P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();

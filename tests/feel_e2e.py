@@ -1,6 +1,6 @@
 # 手機手感端對端：劈下去手機會響、會震；靠近礦會滴滴；挖到稀有礦時吹氣（假麥克風播吹氣聲）→ 多拿一顆；
 # 哼歌不算吹；不開麥克風也能用手指擦。
-# 用法：node dev/server.mjs 8787 & ; python3 tests/feel_e2e.py   （會自己產生 /tmp/blow.wav 等測試音檔）
+# 用法：node dev/server.mjs 8787 & ; python3 tests/feel_e2e.py（用本機伺服器的 dev-dust 產生岩灰）   （會自己產生 /tmp/blow.wav 等測試音檔）
 import asyncio, wave, struct, random, math
 from playwright.async_api import async_playwright
 
@@ -30,8 +30,8 @@ async def session(p, audio, label, use_mic=True, rub=False):
     out['揮鎬聲音'] = await ph.evaluate("Feel.log.slice()"); out['喇叭'] = await ph.evaluate("Feel.audio"); out['震動'] = await ph.evaluate("JSON.stringify(__vib)")
     out['手機收到的距離'] = await ph.evaluate("__phone.prox")
     # 吹灰
-    bag0 = await scr.evaluate("__game.bag[2]")
-    await scr.evaluate("__game.startDust(2)"); await ph.wait_for_selector('#dust:not(.hidden)', timeout=3000)
+    await scr.wait_for_function("__game.me", timeout=10000); bag0 = await scr.evaluate("__game.me.ore[2]")
+    await scr.evaluate("__game.devDust(2)"); await ph.wait_for_selector('#dust:not(.hidden)', timeout=3000)
     if use_mic: await ph.click('#micOn')
     if rub:
         box = await ph.locator('#rub').bounding_box(); x0, y0 = box['x'] + 30, box['y'] + box['height'] / 2
@@ -42,7 +42,7 @@ async def session(p, audio, label, use_mic=True, rub=False):
         await ph.wait_for_timeout(500); bars.append(await scr.evaluate("document.getElementById('dustBar').style.width"))
         if await ph.evaluate("!__phone.dust"): break
     await scr.wait_for_timeout(300)
-    out['大螢幕進度'] = bars; out['多拿到'] = (await scr.evaluate("__game.bag[2]")) - bag0
+    out['大螢幕進度'] = bars; out['多拿到'] = (await scr.evaluate("__game.me.ore[2]")) - bag0
     out['錯誤'] = errs[:3]
     print(f'[{label}]', out); await b.close()
     return out
