@@ -6,7 +6,7 @@
   const qs = new URLSearchParams(location.search);
   $('code').value = (qs.get('room') || localStorage.getItem('room') || '').toUpperCase();
   let net = null, det = new Gesture.GestureDetector(), mode = 'mine';
-  let screenOn = false, yaw0 = null, pitch0 = 0, lastLook = 0, freezeUntil = 0, dragYaw = 0, dragPitch = 0;
+  let fastAt = -1e9, screenOn = false, yaw0 = null, pitch0 = 0, lastLook = 0, freezeUntil = 0, dragYaw = 0, dragPitch = 0;
   let orient = {a:0, b:0, g:0, ok:false}, rec = null;
   const ORE = {1:'銅頁石', 2:'翠晶', 3:'熔晶', 4:'虹晶'};
 
@@ -40,11 +40,13 @@
     if (m.t === 'hit') {
       const ore = ORE[m.ore];
       flash(ore ? `${ore} +${m.n || 1}` : (m.hard ? '太硬了！' : '碎石'), ore ? `背包 ${ore} ${m.total || ''}` : (m.near ? '碎石帶著光…附近有礦' : ''), !!ore);
+      if (!m.miss) { Feel.play('swing', m.s ?? 0.7); Feel.buzz(Math.round(20 + 60 * (m.s ?? 0.7))); }   // 碰到岩面的那一下
       if (ore) { Feel.play('ore', m.ore); Feel.buzz([30, 40, 60, 40, 90]); }
       else if (m.prog != null) { Feel.play('crack', m.prog); Feel.buzz([15, 25, 15]); flash(`裂開 ${Math.round(m.prog * 100)}%`, m.s < 0.45 ? '劈快一點，一下裂更多' : `再一下！`, false); }
       else if (m.hard) { Feel.play('hard'); Feel.buzz(80); } else Feel.play('rubble');
     }
     if (m.t === 'prox') prox = +m.d;
+    if (m.t === 'tap') { Feel.play('hard'); Feel.buzz(25); }
     if (m.t === 'me') renderPanel(m);
     if (m.t === 'dust') dustStart(m);
     if (m.t === 'mode') { mode = m.mode; }
@@ -81,11 +83,11 @@
   // 歸零：手機現在的方向當正前方，螢幕視角拉回水平
   $('zero').onclick = () => { calibrate(); lastQ = null; net && net.send({t:'recenter'}); if (navigator.vibrate) navigator.vibrate(20); flash('已歸零', '手機現在指的方向＝正前方'); };
   function sendLook(now) {
-    if (!qNow || !q0 || now - lastLook < 33) return;
+    if (!qNow || !q0 || now - lastLook < (now - fastAt < 300 ? 14 : 33)) return;   // 揮的時候送快一點（約 70 次／秒），鎬尖碰撞才準
     let r = qmul(qinv(q0), qNow); if (r[3] < 0) r = r.map(v => -v);
     const frozen = now < freezeUntil ? 1 : 0;
     if (lastQ && !frozen && now - lastLook < 500 && Math.abs(r[0] - lastQ[0]) + Math.abs(r[1] - lastQ[1]) + Math.abs(r[2] - lastQ[2]) < 0.002) return;   // 沒動也每 0.5 秒送一次，螢幕才知道手機還在
-    lastLook = now; lastQ = r; net && net.send({t:'q', q:r.map(v => +v.toFixed(3)), f:frozen});
+    lastLook = now; lastQ = r; net && net.send({t:'q', q:r.map(v => +v.toFixed(4)), f:frozen, ts:Math.round(now)});
   }
 
   // ---- 感測 → 手勢 ----
@@ -97,7 +99,7 @@
     const lin = e.acceleration && e.acceleration.x != null ? e.acceleration : null, s = {t:now, ax:a.x, ay:a.y, az:a.z, rx:r.beta || 0, ry:r.gamma || 0, rz:r.alpha || 0};
     if (lin) { s.lx = lin.x; s.ly = lin.y; s.lz = lin.z; }   // 手機直接給不含重力的加速度：比自己濾準
     if (rec) { rec.push([Math.round(now - rec.t0), +s.ax.toFixed(2), +s.ay.toFixed(2), +s.az.toFixed(2), Math.round(s.rx), Math.round(s.ry), Math.round(s.rz)]); if (now - rec.t0 > 5000) stopRec(); }
-    const gyro = Math.hypot(s.rx, s.ry, s.rz); if (gyro > 250) freezeUntil = now + 200;   // 只有揮鎬這種快動作才鎖視角；轉手機看四周通常 < 200°/s
+    const gyro = Math.hypot(s.rx, s.ry, s.rz); if (gyro > 250) freezeUntil = now + 200; if (gyro > 150) fastAt = now;   // 只有揮鎬這種快動作才鎖視角；轉手機看四周通常 < 200°/s
     if (qNow) s.up = rot(qNow, [0, 1, 0])[2];   // 手機頂端朝上的程度（1＝直立朝上、0＝水平、-1＝朝下）：分辨「劈下去」和「舉起來」
     const ev = det.push(s);
     // 數值面板
@@ -107,7 +109,7 @@
     if (ev && ev.type === 'weak') { flash('再用力一點', '像拿鎬一樣，從肩膀高度用力往下劈'); net && net.send({t:'weak'}); }
     else if (ev) {
       net && net.send({t:'g', type:ev.type, dir:ev.dir, s:+ev.strength.toFixed(2)});
-      Feel.play('swing', ev.strength); Feel.buzz(Math.round(15 + 50 * ev.strength));   // 劈下去當下就響，越用力越重、震越久
+      Feel.play('whoosh', ev.strength);   // VR：揮的時候只有破風聲；鎬尖真的碰到岩面，電腦回 hit 才響、才震
       flash(ev.strength > 0.85 ? '重擊！' : ev.strength > 0.45 ? '揮鎬！' : '輕敲', `力道 ${Math.round(ev.strength * 100)}%` + (ev.strength < 0.45 ? '・劈快一點更有力' : ''));
       $('power').style.setProperty('--v', Math.round(ev.strength * 100) + '%'); $('power').classList.remove('on'); void $('power').offsetWidth; $('power').classList.add('on'); clearTimeout(window.__pwT); window.__pwT = setTimeout(() => $('power').classList.remove('on'), 900);
       $('last').textContent = `${ev.type}/${ev.dir}・加速度峰值 ${ev.peakAcc}・角速度峰值 ${ev.peakGyro}`;

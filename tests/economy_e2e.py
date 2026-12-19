@@ -21,8 +21,8 @@ async def main():
             st = await scr.evaluate("""(()=>{const g=__game,n=g.nearest,P=g.P; if(!n) return null; const dx=n.p.x-P.pos.x,dz=n.p.z-P.pos.z,dy=n.p.y-(P.pos.y+1.62); let d=Math.atan2(-dx,-dz)-P.yaw; d=Math.atan2(Math.sin(d),Math.cos(d)); return {d, dist:Math.hypot(dx,dz), pitch:Math.atan2(dy,Math.hypot(dx,dz)), ore:g.me.ore.reduce((a,b)=>a+b,0)};})()""")
             if st and st['ore'] >= 3: break
             if not st: await ph.evaluate("__phone.net.send({t:'move',x:0.4,y:0.7})"); await scr.wait_for_timeout(200); continue
-            if st['dist'] > 2.6 or abs(st['d']) > 0.4:
-                await ph.evaluate(f"__phone.net.send({{t:'move',x:{max(-1,min(1,-st['d']*1.5)):.2f},y:{1 if abs(st['d'])<0.5 and st['dist']>2.6 else 0}}})"); await scr.wait_for_timeout(120); continue
+            if st['dist'] > 1.4 or abs(st['d']) > 0.4:
+                await ph.evaluate(f"__phone.net.send({{t:'move',x:{max(-1,min(1,-st['d']*1.5)):.2f},y:{1 if abs(st['d'])<0.5 and st['dist']>1.4 else 0}}})"); await scr.wait_for_timeout(120); continue
             await ph.evaluate("__phone.net.send({t:'move',x:0,y:0})")
             await ph.evaluate(f"__phone.orient({math.degrees(st['d']):.1f},{90+math.degrees(st['pitch']):.1f},0)"); await scr.wait_for_timeout(500)
             await ph.evaluate("__phone.net.send({t:'g',type:'swing',dir:'down',s:1})"); await scr.wait_for_timeout(700)

@@ -61,9 +61,9 @@ window.__sim = (() => {
     look(da, db) { st.ta += da; st.tb = Math.max(20, Math.min(160, st.tb + db)); },
     rest() { st.tb = 90; },
     // 影片裡的劈法：從頭旁邊（直立）稍微往後舉 → 往下劈到膝蓋 → 停一下 → 舉回來
-    chop(k = 1) { if (window.__lapStyle) { // 從膝蓋開始：先放到膝蓋（慢）、快速舉到頭旁邊、馬上劈下去、再回到瞄準的姿勢
-        st.keys = [{ms:500, b:st.b - 85}, {ms:260, b:st.b + 20}, {ms:230 * k, b:st.b - 85, curve:'in'}, {ms:250, b:st.b - 85}, {ms:600, b:st.b}]; return; }
-      st.keys = [{ms:260, b:st.b + 28}, {ms:230 * k, b:st.b - 95, curve:'in'}, {ms:280, b:st.b - 95}, {ms:480, b:st.b}]; },
+    chop(k = 1, deg = 95) { if (window.__lapStyle) { // 從膝蓋開始：先放到膝蓋（慢）、快速舉到頭旁邊、馬上劈下去、再回到瞄準的姿勢
+        st.keys = [{ms:500, b:st.b - 85}, {ms:260, b:st.b + 20}, {ms:230 * k, b:st.b - deg, curve:'in'}, {ms:250, b:st.b - deg}, {ms:600, b:st.b}]; return; }
+      st.keys = [{ms:260, b:st.b + 28}, {ms:230 * k, b:st.b - deg, curve:'in'}, {ms:280, b:st.b - deg}, {ms:480, b:st.b}]; },
     get busy() { return !!st.keys; },
   };
 })();
@@ -112,17 +112,25 @@ async def main():
             if it % 40 == 0: trace.append(await scr.evaluate("[__game.P.pos.x, __game.P.pos.y, __game.P.pos.z].map(v=>Math.round(v*10)/10).concat(__game.nearest ? [Math.round(__game.nearest.d*10)/10] : ['none'])"))
             if not st:
                 await ph.evaluate("__phone.net.send({t:'move',x:0.4,y:0.7})"); await scr.wait_for_timeout(200); continue
-            if st['dist'] > 3.0:
+            if st['dist'] > 1.9:   # VR：鎬尖要碰得到，站到一步內
                 x = max(-1, min(1, -st['dyaw'] / 40)); y = 1 if abs(st['dyaw']) < 35 else 0
                 await ph.evaluate(f"__phone.net.send({{t:'move',x:{x:.2f},y:{y}}})"); await ph.evaluate("__sim.rest()"); await scr.wait_for_timeout(150); continue
             await ph.evaluate("__phone.net.send({t:'move',x:0,y:0})")
             if abs(st['dyaw']) > 30:      # 太偏：用搖桿轉身，比扭手腕自然
                 await ph.evaluate(f"__phone.net.send({{t:'move',x:{max(-1,min(1,-st['dyaw']/40)):.2f},y:0}})"); await scr.wait_for_timeout(150); continue
-            hot = await scr.evaluate("__game.hot")   # 準星變金色＝看得到的提示：人看到金色就會劈
+            hot = await scr.evaluate("__game.hot")   # 準星（＝劈下去鎬尖會碰到的地方）變金色：人看到金色就會劈
+            reach = await scr.evaluate("__game.reach")
+            if not hot and reach is None and abs(st['dyaw']) < 8 and st['dist'] > 0.9:   # 準星變淡＝搆不到：往前走一小步
+                await ph.evaluate("__phone.net.send({t:'move',x:0,y:0.5})"); await scr.wait_for_timeout(120); await ph.evaluate("__phone.net.send({t:'move',x:0,y:0})"); continue
+            if not hot and reach is not None and st['dist'] < 1.9:
+                # 人看著準星（鎬尖會碰到的點）把它移到閃光上：算準星和閃光在畫面上差幾度，轉手機修正
+                d = await scr.evaluate("""(r=>{const g=__game,n=g.nearest,P=g.P,e=[P.pos.x,P.pos.y+1.62,P.pos.z]; const ang=p=>[Math.atan2(-(p[0]-e[0]),-(p[2]-e[2])), Math.atan2(p[1]-e[1], Math.hypot(p[0]-e[0],p[2]-e[2]))];
+                  const a=ang(r), b=ang([n.p.x,n.p.y,n.p.z]); let dy=b[0]-a[0]; dy=Math.atan2(Math.sin(dy),Math.cos(dy)); return [dy*180/Math.PI,(b[1]-a[1])*180/Math.PI];})""", reach['p'])
+                await ph.evaluate(f"__sim.look({d[0]*0.6*random.uniform(0.8,1.2):.1f}, {d[1]*0.6*random.uniform(0.8,1.2):.1f})"); await scr.wait_for_timeout(240); continue
             if not hot and (abs(st['dyaw']) > 5 or abs(st['dp']) > 5):
                 # 人看螢幕修正：反應 ~200ms，修正量約 70%，有誤差
                 await ph.evaluate(f"__sim.look({st['dyaw']*0.7*random.uniform(0.8,1.2):.1f}, {st['dp']*0.7*random.uniform(0.8,1.2):.1f})"); await scr.wait_for_timeout(220); continue
-            await ph.evaluate(f"__sim.chop({SLOW})"); chops += 1
+            deg = max(70, min(170, (reach['deg'] if reach else 95) + 25)); await ph.evaluate(f"__sim.chop({SLOW}, {deg})"); chops += 1   # 人會劈到碰得到的地方再多一點
             v0 = await scr.evaluate(V); wob = 0
             while await ph.evaluate("__sim.busy"):
                 v = await scr.evaluate(V); wob = max(wob, abs(v[1] - v0[1]), abs((v[0] - v0[0] + 180) % 360 - 180))

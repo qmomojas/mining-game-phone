@@ -63,11 +63,19 @@
 
   // ---- 弦月鎬：保留原握點動畫，縮短鏡頭空間距離以免穿牆 ----
   const pick = new T.Group(), closeUp = new T.Group(), wrist = new T.Group(), body = new T.Group();
-  cam.add(closeUp); closeUp.scale.setScalar(.31); closeUp.add(pick); pick.add(wrist); wrist.add(body);
+  const turn = new T.Group(), tipMark = new T.Object3D();
+  cam.add(closeUp); closeUp.scale.setScalar(.31); closeUp.add(pick); pick.add(wrist); wrist.add(turn); turn.add(body);
   const forge = Grotto.equip(body);
   // 以握把為轉軸：握點大約在鎬柄下方三成的位置（模型沿 y 軸立著）
   { const bb = new T.Box3().setFromObject(body), c = bb.getCenter(new T.Vector3()), gy = bb.min.y + (bb.max.y - bb.min.y) * 0.3; body.position.set(-c.x, -gy, -c.z); wrist.position.set(c.x, gy, c.z); }
-  const REST = {x:.32, y:-.19, z:-.453, rx:-.32, ry:-.09, rz:.29};
+  // VR 手感：鎬頭轉 90°，尖端朝前（往前劈時是尖端先碰到岩壁）；在最前面的尖端放一個標記，算碰撞用
+  turn.rotation.y = -Math.PI / 2;
+  { pick.updateMatrixWorld(true); const inv = new T.Matrix4().copy(wrist.matrixWorld).invert(), v = new T.Vector3(), pts = [];
+    body.traverse(o => { if (!o.isMesh) return; const pa = o.geometry.attributes.position; for (let i = 0; i < pa.count; i += 1) pts.push(v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld).applyMatrix4(inv).clone()); });
+    const topY = Math.max(...pts.map(p => p.y)), head = pts.filter(p => p.y > topY - 0.25);   // 鎬頭：最上面那一段
+    const tip = head.reduce((a, b) => (b.z < a.z ? b : a), head[0] || new T.Vector3(0, 0.3, -0.15));   // 最前面（-z）的尖端
+    tipMark.position.copy(tip); wrist.add(tipMark); }
+  const REST = {x:.2, y:-.17, z:-.453, rx:-.32, ry:-.09, rz:.18};
   let swing = null;    // {t, kind, dur, hitAt, done}
   // 手機姿態（相對於「歸零」時的方向）：瞄準和礦鎬都跟著它
   const aim = {q:new T.Quaternion(), tq:new T.Quaternion(), at:0, frozen:false, base:Math.PI, yawT:Math.PI, pitchT:0};
@@ -104,7 +112,7 @@
     aim.q.slerp(aim.tq, 1 - Math.exp(-dt * 45));
     const f = new T.Vector3(0, 0, -1).applyQuaternion(aim.q), yaw = Math.atan2(-f.x, -f.z), pitch = Math.asin(Math.max(-1, Math.min(1, f.y)));
     // 手機往下指超過 50°（休息時放膝蓋上、或劈下去的過程）：當作沒在瞄準，視角退回剛才穩定瞄準的方向並停住
-    aim.low = pitch < -0.87;
+    aim.low = pitch < -1.15;   // 手機朝下超過約 66°（放膝蓋上、劈到底）
     if (aim.low) startHold(now);
     aim.frozen = holding(now);
     if (!aim.frozen) {
@@ -130,9 +138,9 @@
     pick.rotation.set(REST.rx + (rx - REST.rx) * .36, REST.ry, rz);
     // 手機當礦鎬：手腕的轉動＝手機轉動扣掉「鏡頭已經跟著轉的部分」，揮下去時鏡頭凍結，礦鎬就整個劈下去
     if (phoneLive()) {
-      const camPart = new T.Quaternion().setFromEuler(new T.Euler(P.pitch, P.yaw - aim.base, 0, 'YXZ'));
-      const rel = camPart.invert().multiply(aim.q);
-      wrist.quaternion.copy(new T.Quaternion().slerp(rel, 0.92));
+      // 手＝手機（完整跟隨）；碰到岩面那一下，鎬停在岩面上一瞬間（擋住），再回彈
+      const hold = performance.now() < vr.blockUntil && vr.blockQ, rel = handCam(hold ? vr.blockQ : aim.q);
+      wrist.quaternion.copy(rel);
       wrist.quaternion.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), recoil));   // 命中時往回彈
       wrist.position.y += 0;   // 位置不動，只轉
     } else wrist.quaternion.identity();
@@ -141,6 +149,73 @@
   const smoothE = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
   const anyKey = () => P.keys.KeyW || P.keys.KeyA || P.keys.KeyS || P.keys.KeyD;
   function startSwing(kind, dir, s) { if (swing) return false; swing = {t:clock, kind, dir, s, dur:kind === 'jab' ? 0.32 : 0.48, hitAt:kind === 'jab' ? 0.3 : 0.5, done:false}; return true; }
+
+
+  // ================= VR 手感：手機＝手上的鎬，鎬尖真的碰到岩面才算挖（2026-12-20 使用者：以 VR 遊戲的手感為主） =================
+  // 手機姿態 → 手的轉動 → 鎬尖在世界裡的位置。兩次姿態之間的鎬尖軌跡掃過岩面＝碰到；碰到那一刻鎬尖的速度＝力道。
+  // 畫面上的鎬是縮小貼在鏡頭前（不會穿牆），透視一樣，所以實際位置＝縮小前的座標 × K。
+  const VRK = 1.85;                        // 縮小前的手臂長度倍率：鎬尖離眼睛約 1.4–1.7 m（站到岩壁前一步的距離）
+  // 手機直立（歸零的姿勢）＝鎬舉在頭上；往前轉約 90° 鎬尖到胸口前方、再往下是地面
+  const HAND_OFF = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), 22 * Math.PI / 180);
+  const vr = {prevQ:null, prevTs:0, blockQ:null, blockUntil:0, lastHit:null, armed:true, lastG:0, contactAt:0, reach:null};
+  const _m = new T.Matrix4(), _v = new T.Vector3(), _q = new T.Quaternion();
+  function camPartQ() { return new T.Quaternion().setFromEuler(new T.Euler(P.pitch, P.yaw - aim.base, 0, 'YXZ')); }
+  function handCam(q) { return camPartQ().invert().multiply(q).multiply(HAND_OFF); }
+  // 鎬尖的世界座標（給定手機姿態 q）
+  function tipWorld(q, out = new T.Vector3()) {
+    const hc = handCam(q);
+    out.copy(tipMark.position).applyQuaternion(hc).add(wrist.position);     // 鎬尖在 pick 座標
+    out.applyMatrix4(pick.matrix).multiplyScalar(VRK);                       // 在 closeUp 座標（縮小前）→ 實際大小的鏡頭座標
+    out.applyMatrix4(cam.matrixWorld);
+    // 往下劈到腰以下時人會彎腰：鎬尖再往下伸，地面上的礦也敲得到
+    const eye = cam.matrixWorld.elements[13], dy = eye - out.y; if (dy > 0.5) { const u = Math.min(1, (dy - 0.5) / 0.5); out.y -= 0.8 * u * u * (3 - 2 * u); }
+    return out;
+  }
+  // 線段 a→b 第一個碰到岩石的點（每 3 cm 取樣）
+  function segHit(a, b) {
+    const d = _v.copy(b).sub(a), L = d.length(); if (L < 1e-4) return null; d.divideScalar(L);
+    let prev = W.sample(a.x, a.y, a.z); if (prev > 0) return null;                           // 起點已經在岩石裡：不算新的一下
+    for (let t = 0.03; t <= L + 1e-6; t += 0.03) { const x = a.x + d.x * t, y = a.y + d.y * t, z = a.z + d.z * t, v = W.sample(x, y, z);
+      if (v > 0) { const tt = t - 0.03 * v / (v - prev + 1e-6); return {p:new T.Vector3(a.x + d.x * tt, a.y + d.y * tt, a.z + d.z * tt), dir:d.clone(), t:tt}; } prev = v; }
+    return null;
+  }
+  // 兩次姿態之間：把鎬尖的弧線切成幾段，找第一個碰到的地方
+  function sweep(q0, q1) {
+    const n = Math.max(1, Math.min(8, Math.ceil(2 * Math.acos(Math.min(1, Math.abs(q0.dot(q1)))) / 0.12)));
+    let a = tipWorld(q0), len = 0;
+    for (let i = 1; i <= n; i++) { const qi = q0.clone().slerp(q1, i / n), b = tipWorld(qi), h = segHit(a, b); len += a.distanceTo(b); if (h) { h.q = qi; h.len = len - b.distanceTo(h.p); return h; } a = b; }
+    return {len};
+  }
+  function onHandQ(nq, ts) {
+    if (!W || fui.step || !vr.prevQ) { vr.prevQ = nq.clone(); vr.prevTs = ts; return; }
+    const dt = Math.max(0.008, Math.min(0.12, (ts - vr.prevTs) / 1000)), now = performance.now();
+    const r = sweep(vr.prevQ, nq), tipNow = tipWorld(nq);
+    if (vr.lastHit && tipNow.distanceTo(vr.lastHit) > 0.3) vr.armed = true;          // 把鎬拉回來離開岩面，才能再敲一下
+    // 只算往前劈：這一段鎬尖是往下或往前走（舉起來、收回來碰到不算）。用鎬尖位移判斷，不受手抖影響
+    const t0p = tipWorld(vr.prevQ), mv = tipNow.clone().sub(t0p), fwd = mv.y < 0.02 || mv.dot(new T.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw))) > 0;
+    if (window.__vrlog) { __vrlog.push([Math.round(now), r.p ? 1 : 0, fwd ? 1 : 0, vr.armed ? 1 : 0, +(r.len / dt).toFixed(1), +tipNow.distanceTo(cam.position).toFixed(2)]); if (__vrlog.length > 300) __vrlog.shift(); }
+    if (r.p && fwd && vr.armed && now > vr.blockUntil) {
+      const v = r.len / dt;                                                          // 鎬尖速度（m/s）
+      const floorOnly = r.p.y < P.pos.y + 0.15 && !glints.some(g => g.visible && g.position.distanceTo(r.p) < 1.0);
+      if (v > 2.2 && floorOnly) { vr.armed = false; vr.lastHit = r.p.clone(); vr.blockQ = r.q.clone(); vr.blockUntil = now + 80; sfx('clank'); net && net.send({t:'tap'}); }   // 敲到地面：咚一聲、鎬停一下，不挖（放下鎬時常會碰到）
+      else if (v > 2.2) {
+        const s = Math.max(0.08, Math.min(1, (v - 3) / 12));
+        vr.armed = false; vr.lastHit = r.p.clone(); vr.blockQ = r.q.clone(); vr.blockUntil = now + 90 + 90 * s; vr.contactAt = now;
+        strike({kind:'swing', dir:'down', s, hitP:r.p, hitD:r.dir, speed:v});
+        startHold(now); aim.holdUntil = Math.max(aim.holdUntil || 0, now + 200); aim.armed = true;
+      }
+    }
+    vr.prevQ = nq.clone(); vr.prevTs = ts;
+  }
+  // 「劈下去會打到哪裡」：從現在的手往前劈一圈，第一個碰到的點畫準星；搆不到就變淡（要走近）
+  let reachT = 0;
+  function stepReach(dt) {
+    if (!phoneLive() || fui.step || (reachT -= dt) > 0) return; reachT = 0.05;
+    const base = aim.tq.clone(); let a = tipWorld(base), hit = null;
+    let th = 8; for (; th <= 170 && !hit; th += 8) { const q = base.clone().multiply(_q.setFromAxisAngle(new T.Vector3(1, 0, 0), -th * Math.PI / 180)), b = tipWorld(q); hit = segHit(a, b); a = b; }
+    let near = null; if (hit) for (const g of glints) if (g.visible && g.position.distanceTo(hit.p) < 1.0) { near = g; break; }
+    vr.reach = hit ? {p:hit.p, glint:!!near, deg:th - 8} : null;
+  }
 
   // ---- 挖掘 ----
   const bag = [0, 0, 0, 0, 0], bagCells = [0, 0, 0, 0, 0];
@@ -180,12 +255,13 @@
   function strike(sw) {
     // 用手機的時候：打擊方向＝揮之前瞄的方向（視角目標），不是揮到一半鏡頭還在回彈的方向
     const aimNow = () => phoneLive() ? new T.Vector3(0, 0, -1).applyEuler(new T.Euler(aim.pitchT, aim.yawT, 0, 'YXZ')) : aimDir();
-    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimNow(), 4.4), dir = aimNow(), snapB = null, pwB = 1, hardOre = false;
+    const o = cam.getWorldPosition(new T.Vector3()); let hit = sw.hitP ? {p:sw.hitP.clone()} : W.raycast(o, aimNow(), 4.4), dir = sw.hitD ? sw.hitD.clone() : aimNow(), snapB = null, pwB = 1, hardOre = false;
+    if (sw.hitP) { let best = null; for (const g of glints) { if (!g.visible) continue; const d = g.position.distanceTo(sw.hitP); if (d < 1.0 && (!best || d < best.d)) best = {d, b:g.userData.b}; } if (best) snapB = best.b; }
     // 吸附礦的閃光：準星附近（30° 內）、伸手可及（4.6 m）的閃光優先，手機揮鎬很難精準瞄準
-    { const best = snapGlint(o, aimNow());
+    if (!sw.hitP) { const best = snapGlint(o, aimNow());
       if (best) { const h = W.raycast(o, best.v, best.d + 0.6); if (h) { hit = h; dir = best.v; snapB = best.b; } } }
     // 自動對準：準星沒對到岩壁時，往附近小範圍找最近的岩面（手機揮鎬時很難精準瞄準）
-    if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0], [-0.7, 0], [0.7, 0]]) {
+    if (!hit && !sw.hitP) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0], [-0.7, 0], [0.7, 0]]) {
         e.set(P.pitch + dp, P.yaw + dy, 0); const d = new T.Vector3(0, 0, -1).applyEuler(e), h = W.raycast(o, d, 4.2); if (h && h.p.y > P.pos.y + 0.25 && (!hit || h.t < hit.t)) { hit = h; dir = d; } } }   // 自動對準不要找到地面（地面挖不下去）
     if (!hit) { sfx('woosh'); toast('揮空了：走近岩壁一點', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); return; }
     // 力道 s（0.08–1）：手機那邊用揮的角速度算，慢劈 ≈0.2、用力劈 ≈1
@@ -315,7 +391,13 @@
     else if (m.t === 'g' && fui.step) forgeGesture(m);   // 鍛造中：劈＝錘一下
     else if (m.t === 'g') { const s = Math.max(0, Math.min(1, +m.s || 0.7)), kind = m.type === 'jab' ? 'jab' : 'swing', dir = m.dir === 'side' ? 'side' : 'down';
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
-      if (phoneLive()) { strike({kind, dir, s}); startHold(performance.now()); aim.holdUntil = Math.max(aim.holdUntil || 0, performance.now() + 200); aim.armed = true; /* 真的揮了：鎖視角到手舉回來 */ }
+      if (phoneLive()) { const t0 = performance.now(); vr.lastG = t0; startHold(t0); aim.holdUntil = Math.max(aim.holdUntil || 0, t0 + 200); aim.armed = true;   // 揮了：鎖視角到手舉回來
+        // VR：要鎬尖真的碰到岩面才算。揮了 0.4 秒都沒碰到 → 提示走近（準星會告訴你搆不搆得到）
+        const R0 = vr.reach && {p:vr.reach.p.clone(), glint:vr.reach.glint}, q0 = aim.tq.clone();
+        // 手機判定有劈、準星也在搆得到的地方，但這邊的碰撞沒抓到（網路延遲讓姿態跳太大步）：照準星的位置補一下
+        setTimeout(() => { if (vr.contactAt < t0 && R0 && !fui.step && !(R0.p.y < P.pos.y + 0.15 && !R0.glint)) { vr.contactAt = performance.now(); vr.armed = false; vr.lastHit = R0.p.clone();
+          strike({kind:'swing', dir:'down', s, hitP:R0.p, hitD:R0.p.clone().sub(cam.position).normalize()}); } }, 160);
+        setTimeout(() => { if (vr.contactAt < t0 && !fui.step) { sfx('woosh'); toast(vr.reach ? '揮空了：鎬尖沒碰到，對準一點' : '揮空了：鎬尖搆不到岩壁，再走近一步', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); } }, 420); }
       else if (startSwing(kind, dir, s)) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
     else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.turn = c(m.x); P.strafe = 0; /* 搖桿左右＝轉向，不橫移 */ } else { P.move = c(m.f); P.strafe = 0; } }
@@ -326,7 +408,7 @@
       const nq = new T.Quaternion(m.q[0], m.q[1], m.q[2], m.q[3]).normalize(), now = performance.now(), dtq = Math.max(0.016, (now - aim.at) / 1000);
       if (m.f) { startHold(now); aim.holdUntil = now + 200; }
       aim.frozen = holding(now);
-      aim.tq.copy(nq); aim.at = now; lookTarget = null; }
+      aim.tq.copy(nq); aim.at = now; lookTarget = null; onHandQ(nq, +m.ts || now); }
     else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
   }
   function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
@@ -360,8 +442,9 @@
     for (const {b, d} of list) { if (n >= glints.length) break;
       const dir = new T.Vector3(b.x - o.x, b.y - o.y, b.z - o.z).normalize(), h = W.raycast(o, dir, Math.min(d + 1, 26));
       if (!h || d - h.t > b.rad + 2.4) continue;            // 礦離看得到的岩面太遠：還沒有閃光
-      if (h.p.y < P.pos.y + 0.1 || h.p.y > P.pos.y + 3.0) continue;   // 太高（洞頂）或在地面上（地面挖不下去）：挖不到，不要引導玩家過去
-      if (deadBlobs.has(blobKey(b))) continue;                          // 打過但一點都挖不動（整顆在地面下）：不再引導
+      if (h.p.y < P.pos.y - 0.4 || h.p.y > P.pos.y + 3.0) continue;   // 太高（洞頂）或太低：搆不到，不要引導玩家過去（地面上的礦挖得到：只敲出礦、地面不會凹）
+      if (deadBlobs.has(blobKey(b))) continue;
+      if (stats().tier < (stats().need || [0, 0, 0, 2, 3])[b.t]) continue;   // 現在的鎬挖不動的礦：先不引導（鍛了更好的鎬才會出現）                          // 打過但一點都挖不動（整顆在地面下）：不再引導
       const g = glints[n++]; g.position.copy(h.p).addScaledVector(dir, -0.12); g.visible = true; g.userData.t = b.t; g.userData.b = b;
       if (!nearest || h.t < nearest.d) nearest = {p:g.position.clone(), d:h.t}; }
     for (let i = n; i < glints.length; i++) glints[i].visible = false;
@@ -599,9 +682,13 @@
       sporeP[o] = x + Math.sin(clock * 0.3 + s) * 0.004; sporeP[o + 1] = y + 0.12 * dt; sporeP[o + 2] = z + Math.cos(clock * 0.27 + s) * 0.004; }
     sporeG.attributes.position.needsUpdate = true;
     // 準星：前方有沒有岩面可以挖
-    const eye = cam.getWorldPosition(new T.Vector3()), h = W.raycast(eye, aimDir(), 4.2);
-    const onGlint = !!snapGlint(eye, aimDir());
-    const target = onGlint ? 'hot' : h ? '' : 'far'; if (onGlint) tut.aimed = true;
+    const eye = cam.getWorldPosition(new T.Vector3());
+    let target;
+    if (phoneLive() && !fui.step) {   // VR：準星＝劈下去鎬尖會碰到的地方；金色＝會打到礦；淡＝搆不到
+      stepReach(dt); const R = vr.reach;
+      if (R) { const sp = R.p.clone().project(cam); cross.style.left = ((sp.x + 1) / 2 * 100) + '%'; cross.style.top = ((1 - sp.y) / 2 * 100) + '%'; target = R.glint ? 'hot' : ''; if (R.glint) tut.aimed = true; }
+      else { cross.style.left = '50%'; cross.style.top = '50%'; target = 'far'; }
+    } else { cross.style.left = '50%'; cross.style.top = '50%'; const h = W.raycast(eye, aimDir(), 4.2), onGlint = !!snapGlint(eye, aimDir()); target = onGlint ? 'hot' : h ? '' : 'far'; if (onGlint) tut.aimed = true; }
     stepGuide(dt);
     if (cross.className !== target) cross.className = target;
     const label = `深度 ${Math.max(0, -P.pos.y).toFixed(0)} m・離大廳 ${Math.hypot(P.pos.x, P.pos.z).toFixed(0)} m`;
@@ -635,5 +722,5 @@
   }
   requestAnimationFrame(frame);
   // 測試用
-  window.__game = {get me() { return ME; }, devGive:(ore, gold) => worldNet.send({t:'dev-give', ore, gold}), devDust:t => worldNet.send({t:'dev-dust', ore:t}), get fuiPhase() { return fui.state && fui.state.step === 'hammer' && !fui.state.wait ? fui.state.phase : null; }, get station() { return station.kind; }, get forgeStep() { return fui.step; }, get others() { return others.size; }, act:m => act(m), get hot() { return $('cross').classList.contains('hot'); }, P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+  window.__game = {get reach() { return vr.reach ? {glint:vr.reach.glint, d:+vr.reach.p.distanceTo(cam.position).toFixed(2), p:vr.reach.p.toArray(), deg:vr.reach.deg} : null; }, tipAt:(q) => tipWorld(new T.Quaternion(...q)).toArray(), get me() { return ME; }, devGive:(ore, gold) => worldNet.send({t:'dev-give', ore, gold}), devDust:t => worldNet.send({t:'dev-dust', ore:t}), get fuiPhase() { return fui.state && fui.state.step === 'hammer' && !fui.state.wait ? fui.state.phase : null; }, get station() { return station.kind; }, get forgeStep() { return fui.step; }, get others() { return others.size; }, act:m => act(m), get hot() { return $('cross').classList.contains('hot'); }, P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();

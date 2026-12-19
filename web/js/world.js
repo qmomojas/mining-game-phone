@@ -175,7 +175,10 @@
           const n = li(il, j, kl), dd = len3(i * C - p.x, (YB + j * C - p.y) * ry, k * C - p.z);
           if (dd < R + C * 1.5) s.u[n] = 1;
           if (dd >= R) continue;
-          if (YB + j * C < p.y - FLOOR_CUT) continue;   // 只挖中心以下 0.3 m 以上：玩家那邊把中心夾在腳上 0.3 m 以上 → 最低挖到跟腳一樣平 → 地面永遠挖不下去，不會掉進自己挖的坑出不來
+          if (YB + j * C < p.y - FLOOR_CUT) {   // 地面以下：岩石不挖（地面不會凹），但礦會被敲出來——礦變回岩石、算礦（2026-12-20 使用者：地面的礦要挖得到、地面不要壞）
+            const m0 = s.m[n], old = s.d[n];
+            if (m0 && old > 0 && old < 8 && old - power * (1 - (dd / R) * (dd / R)) <= 0) { s.m[n] = 0; mined[m0]++; solid++; s.dirty = true; }
+            continue; }
           const old = s.d[n]; if (old <= 0) continue; if (old >= 8) { hard++; continue; }
           solid++; const w = 1 - (dd / R) * (dd / R); s.d[n] -= power * w; s.dirty = true;
           if (s.d[n] <= 0 && s.m[n]) { mined[s.m[n]]++; }
