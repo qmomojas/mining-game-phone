@@ -201,7 +201,11 @@
     }
     // 重播別人（或自己上次）的挖掘紀錄：只改資料、標記要重建，不立刻建網格
     function replay(p, R, power, ry) { return carve(p, R, power, ry, false); }
-    return {seed:SEED, sample, carve, replay, raycast, stream, oreProx, ORE, meshes:list, worms, HALL, RMAX, C, YB, get loaded() { return store.size; }};
+    // 找玩家附近的礦藏（給「閃光引導」用；只讀，不改任何資料）
+    function blobsNear(x, z, r) { const out = [], n = Math.ceil(r / CW) + 1, cx = Math.floor(x / CW), cz = Math.floor(z / CW);
+      for (let b = -n; b <= n; b++) for (let a = -n; a <= n; a++) for (const bl of blobsOf(cx + a, cz + b)) if ((bl.x - x) * (bl.x - x) + (bl.z - z) * (bl.z - z) < r * r) out.push(bl);
+      return out; }
+    return {seed:SEED, sample, carve, replay, raycast, stream, oreProx, blobsNear, ORE, meshes:list, worms, HALL, RMAX, C, YB, get loaded() { return store.size; }};
   }
   root.MineWorld = {makeWorld, ORE, noise3, hash};
 })(self);

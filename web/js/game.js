@@ -129,12 +129,12 @@
     // 先取到小數第二位再挖：跟伺服器存下來、別人重播的數字一模一樣，大家的礦坑才不會有誤差
     const q2 = v => Math.round(v * 100) / 100; c.set(q2(c.x), q2(c.y), q2(c.z));
     const ry = sw.dir === 'side' ? 0.9 : 0.7, r = W.carve(c, q2(R), q2(pw), ry);
-    if (r.solid) shareCarve(c, q2(R), q2(pw), ry, r.mined);
+    if (r.solid) { shareCarve(c, q2(R), q2(pw), ry, r.mined); tut.dug = true; }
     shake = 0.023 + s * 0.03; burst(hit.p, r);
     let got = 0, gotT = 0;
     for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.floor(bagCells[t] / 2) - bag[t]; if (n > 0) { bag[t] += n; got += n; gotT = t; } }
     const [near, nt] = W.oreProx(hit.p.x, hit.p.y, hit.p.z);
-    if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); }
+    if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); tut.ore = true; }
     else if (r.hard) { toast('底岩，挖不動', 0x8fa6c4); sfx('clank'); }
     else { sfx('hit'); if (near < 2.5 && !hinted) { hinted = true; toast('碎石帶著光…附近有礦', ORE[nt].hex); } }
     net && net.send({t:'hit', ore:gotT, n:got, total:gotT ? bag[gotT] : 0, hard:!!r.hard && !r.solid, near:near < 2.5});
@@ -217,13 +217,59 @@
   function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
 
   // ---- 鍵盤滑鼠 ----
-  $('kb').onclick = () => { $('pair').classList.add('hidden'); $('c').requestPointerLock && $('c').requestPointerLock(); };
+  $('kb').onclick = () => { tut.kb = true; $('pair').classList.add('hidden'); $('c').requestPointerLock && $('c').requestPointerLock(); };
   $('c').addEventListener('click', () => { if (document.pointerLockElement !== $('c') && $('pair').classList.contains('hidden') && !padOn) $('c').requestPointerLock && $('c').requestPointerLock(); });
   addEventListener('keydown', e => { P.keys[e.code] = true; if (e.code === 'KeyP') $('pair').classList.toggle('hidden'); });
   addEventListener('keyup', e => { P.keys[e.code] = false; });
   addEventListener('mousemove', e => { if (document.pointerLockElement === $('c')) { P.yaw -= e.movementX * 0.0022; P.pitch = Math.max(-1.3, Math.min(1.3, P.pitch - e.movementY * 0.0022)); } });
   addEventListener('mousedown', e => { if (document.pointerLockElement !== $('c')) return; if (startSwing(e.button === 2 ? 'jab' : 'swing', 'down', 0.75)) sfx('woosh'); });
   addEventListener('contextmenu', e => e.preventDefault());
+
+  // ---- 引導：岩壁上的金色閃光（附近有礦）、指向最近閃光的箭頭、左側步驟提示 ----
+  const starTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 30); g.addColorStop(0, 'rgba(255,250,220,1)'); g.addColorStop(0.18, 'rgba(255,214,110,.9)'); g.addColorStop(1, 'rgba(255,190,60,0)'); x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+    x.strokeStyle = 'rgba(255,248,210,.95)'; x.lineWidth = 2.5; x.beginPath(); x.moveTo(32, 2); x.lineTo(32, 62); x.moveTo(2, 32); x.lineTo(62, 32); x.stroke(); return new T.CanvasTexture(c); })();
+  const glints = []; for (let i = 0; i < 12; i++) { const sp = new T.Sprite(new T.SpriteMaterial({map:starTex, transparent:true, depthWrite:false, blending:T.AdditiveBlending, fog:false})); sp.visible = false; sp.userData.ph = Math.random() * 6; scene.add(sp); glints.push(sp); }
+  const tut = {kb:false, near:false, aimed:false, dug:false, ore:false, doneAt:0};
+  let glintT = 0, nearest = null;
+  function updateGlints() {
+    const o = cam.getWorldPosition(new T.Vector3()), list = W.blobsNear(P.pos.x, P.pos.z, 24).map(b => ({b, d:Math.hypot(b.x - o.x, b.y - o.y, b.z - o.z)})).sort((a, b) => a.d - b.d).slice(0, 30);
+    let n = 0; nearest = null;
+    for (const {b, d} of list) { if (n >= glints.length) break;
+      const dir = new T.Vector3(b.x - o.x, b.y - o.y, b.z - o.z).normalize(), h = W.raycast(o, dir, Math.min(d + 1, 26));
+      if (!h || d - h.t > b.rad + 2.4) continue;            // 礦離看得到的岩面太遠：還沒有閃光
+      const g = glints[n++]; g.position.copy(h.p).addScaledVector(dir, -0.12); g.visible = true; g.userData.t = b.t;
+      if (!nearest || h.t < nearest.d) nearest = {p:g.position.clone(), d:h.t}; }
+    for (let i = n; i < glints.length; i++) glints[i].visible = false;
+  }
+  const STEPS = [
+    ['連線', '手機掃 QR code 連線，或按「先用鍵盤滑鼠玩」'],
+    ['走過去', '跟著金色箭頭，用搖桿走到岩壁上一閃一閃的地方'],
+    ['對準', '轉手機讓畫面中間的準星對準閃光，準星會變金色'],
+    ['劈下去', '手機像拿著鎬，用力往下劈'],
+    ['挖到礦', '繼續挖：碎石帶光、閃光變多，代表礦就在裡面'],
+  ];
+  let stepsKey = '';
+  function stepGuide(dt) {
+    if ((glintT -= dt) <= 0) { glintT = 0.4; updateGlints(); }
+    for (const g of glints) if (g.visible) { const k = 0.55 + 0.45 * Math.sin(clock * 5 + g.userData.ph), near = nearest && g.position.distanceTo(nearest.p) < 0.01, d = g.position.distanceTo(cam.position);
+      g.scale.setScalar((0.8 + 0.9 * k) * (near ? 1.4 : 1) * Math.max(1, d / 8)); g.material.opacity = 0.55 + 0.45 * k; }   // 遠的也看得到；最近的一顆更大
+    if (nearest && nearest.d < 3.8) tut.near = true;
+    const done = [padOn || tut.kb, tut.near || tut.dug, tut.aimed || tut.dug, tut.dug, tut.ore], cur = done.indexOf(false);
+    const key = done.join() + cur;
+    if (key !== stepsKey) { stepsKey = key; $('steps').innerHTML = STEPS.map(([t, d], i) => `<li class="${done[i] ? 'done' : i === cur ? 'now' : ''}"><b>${t}</b>・${d}</li>`).join('');
+      if (cur < 0 && !tut.doneAt) { tut.doneAt = clock; toast('學會了！之後跟著閃光找礦', 0xffd678); } }
+    $('guide').classList.toggle('min', tut.doneAt && clock - tut.doneAt > 6);
+    // 箭頭：最近的閃光不在畫面中間附近、或還很遠時，在螢幕邊緣指向它
+    const ar = $('arrow');
+    if (!nearest) { ar.classList.remove('on'); return; }
+    const v = nearest.p.clone().project(cam), behind = v.z > 1, onScreen = !behind && Math.abs(v.x) < 0.75 && Math.abs(v.y) < 0.75;
+    if (onScreen && nearest.d < 6) { ar.classList.remove('on'); return; }
+    let x = behind ? -v.x : v.x, y = behind ? -v.y : v.y; if (onScreen) { x *= 1; y *= 1; } const L = Math.hypot(x, y) || 1;
+    const R = Math.min(innerWidth, innerHeight) * 0.36, sx = x / L * R, sy = -y / L * R, ang = Math.atan2(sy, sx) + Math.PI / 2;
+    ar.style.transform = `translate(${sx}px, ${sy}px)`; ar.querySelector('i').style.transform = `rotate(${ang}rad)`;
+    ar.querySelector('span').textContent = `礦的閃光・${nearest.d.toFixed(0)} m`; ar.classList.add('on');
+  }
 
   // ---- 全服共用的世界：種子＋挖掘紀錄（見 docs/protocol.md「世界」）----
   const WORLD_ID = ((new URLSearchParams(location.search).get('world')) || 'w1').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'w1';
@@ -279,7 +325,9 @@
     sporeG.attributes.position.needsUpdate = true;
     // 準星：前方有沒有岩面可以挖
     const h = W.raycast(cam.getWorldPosition(new T.Vector3()), aimDir(), 4.2);
-    const target = h ? 'hot' : 'far';
+    const onGlint = h && glints.some(g => g.visible && g.position.distanceTo(h.p) < 1.4);
+    const target = onGlint ? 'hot' : h ? '' : 'far'; if (onGlint) tut.aimed = true;
+    stepGuide(dt);
     if (cross.className !== target) cross.className = target;
     const label = `深度 ${Math.max(0, -P.pos.y).toFixed(0)} m・離大廳 ${Math.hypot(P.pos.x, P.pos.z).toFixed(0)} m`;
     if (depth.textContent !== label) depth.textContent = label;
@@ -312,5 +360,5 @@
   }
   requestAnimationFrame(frame);
   // 測試用
-  window.__game = {P, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+  window.__game = {P, glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();
