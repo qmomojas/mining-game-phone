@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="88" role="img" aria-label="潮汐鹽廳色票">
+  <rect x="0" width="180" height="88" fill="#092834"><title>濕岩</title></rect>
+  <text x="90" y="51" text-anchor="middle" fill="white" font-size="20" font-family="monospace">#092834</text>
+  <rect x="180" width="180" height="88" fill="#125771"><title>深潭</title></rect>
+  <text x="270" y="51" text-anchor="middle" fill="white" font-size="20" font-family="monospace">#125771</text>
+  <rect x="360" width="180" height="88" fill="#9ABFC8"><title>冷瓷</title></rect>
+  <text x="450" y="51" text-anchor="middle" fill="#151320" font-size="20" font-family="monospace">#9ABFC8</text>
+  <rect x="540" width="180" height="88" fill="#55FFE0"><title>傘緣</title></rect>
+  <text x="630" y="51" text-anchor="middle" fill="#151320" font-size="20" font-family="monospace">#55FFE0</text>
+  <rect x="720" width="180" height="88" fill="#FFB26F"><title>鹽芯</title></rect>
+  <text x="810" y="51" text-anchor="middle" fill="#151320" font-size="20" font-family="monospace">#FFB26F</text>
+</svg>
