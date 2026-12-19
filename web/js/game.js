@@ -92,7 +92,7 @@
   function strike(sw) {
     const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimDir(), 4.2), dir = aimDir();
     // 自動對準：準星沒對到岩壁時，往附近小範圍找最近的岩面（手機揮鎬時很難精準瞄準）
-    if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0]]) {
+    if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0], [-0.7, 0], [0.7, 0]]) {
         e.set(P.pitch + dp, P.yaw + dy, 0); const d = new T.Vector3(0, 0, -1).applyEuler(e), h = W.raycast(o, d, 4.2); if (h && (!hit || h.t < hit.t)) { hit = h; dir = d; } } }
     if (!hit) { sfx('woosh'); toast('揮空了：走近岩壁一點', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); return; }
     const s = Math.max(0.25, sw.s || 0.7);
@@ -155,9 +155,9 @@
     if (m.t === 'hello') setPad(!!m.peer);
     else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; } }
     else if (m.t === 'g') { const s = +m.s || 0.7; if (startSwing(m.type === 'jab' ? 'jab' : 'swing', m.dir === 'side' ? 'side' : 'down', Math.max(0, Math.min(1, s)))) sfx('woosh'); }
-    else if (m.t === 'look' && isFinite(m.y) && isFinite(m.p)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:Math.max(-1.2, Math.min(1.2, m.p * Math.PI / 180))};
+    else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
     else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.strafe = c(m.x); } else { P.move = c(m.f); P.strafe = 0; } }
-    else if (m.t === 'turn' && isFinite(m.dx) && isFinite(m.dy)) { lookTarget = null; P.yaw -= Math.max(-30, Math.min(30, m.dx)) * Math.PI / 180; P.pitch = Math.max(-1.2, Math.min(1.2, P.pitch - Math.max(-30, Math.min(30, m.dy)) * Math.PI / 180)); lookBase.yaw = P.yaw; }
+    else if (m.t === 'turn' && isFinite(m.dx)) { lookTarget = null; P.yaw -= Math.max(-30, Math.min(30, m.dx)) * Math.PI / 180; P.pitch = 0; lookBase.yaw = P.yaw; }   // 只轉左右，不抬頭低頭
     else if (m.t === 'recenter') { lookTarget = null; P.pitch = 0; lookBase.yaw = P.yaw; lookBase.pitch = 0; toast('視角歸零', 0x3ef2d0); }
     else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
   }

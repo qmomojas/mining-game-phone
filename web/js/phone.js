@@ -96,7 +96,7 @@
     const el = $('look'); let id = null, px = 0, py = 0, acc = {dx:0, dy:0}, t = null;
     const flush = () => { t = null; if (Math.abs(acc.dx) + Math.abs(acc.dy) < 0.05) return; net && net.send({t:'turn', dx:+acc.dx.toFixed(2), dy:+acc.dy.toFixed(2)}); acc = {dx:0, dy:0}; };
     el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); px = e.clientX; py = e.clientY; el.classList.add('on'); });
-    el.addEventListener('pointermove', e => { if (e.pointerId !== id) return; acc.dx += (e.clientX - px) * 0.35; acc.dy += (e.clientY - py) * 0.3; px = e.clientX; py = e.clientY; if (!t) t = setTimeout(flush, 33); });
+    el.addEventListener('pointermove', e => { if (e.pointerId !== id) return; acc.dx += (e.clientX - px) * 0.35;  px = e.clientX; py = e.clientY; if (!t) t = setTimeout(flush, 33); });
     const up = e => { if (e.pointerId !== id) return; id = null; el.classList.remove('on'); flush(); };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   })();
