@@ -1,0 +1,126 @@
+{
+  "chromium": "156.0.8078.79",
+  "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+  "seed": 10,
+  "frames": {
+    "village": {
+      "frame": 7,
+      "calls": 41,
+      "triangles": 40562,
+      "points": 138,
+      "lines": 0
+    },
+    "sell": {
+      "frame": 8,
+      "calls": 39,
+      "triangles": 35070,
+      "points": 164,
+      "lines": 0
+    },
+    "forge": {
+      "frame": 9,
+      "calls": 35,
+      "triangles": 31829,
+      "points": 133,
+      "lines": 0
+    },
+    "pick-0": {
+      "frame": 10,
+      "calls": 36,
+      "triangles": 35831,
+      "points": 98,
+      "lines": 0
+    },
+    "pick-1": {
+      "frame": 11,
+      "calls": 37,
+      "triangles": 35861,
+      "points": 98,
+      "lines": 0
+    },
+    "pick-2": {
+      "frame": 12,
+      "calls": 39,
+      "triangles": 35909,
+      "points": 98,
+      "lines": 0
+    },
+    "pick-3": {
+      "frame": 13,
+      "calls": 40,
+      "triangles": 35961,
+      "points": 98,
+      "lines": 0
+    },
+    "pick-4": {
+      "frame": 14,
+      "calls": 41,
+      "triangles": 36077,
+      "points": 98,
+      "lines": 0
+    },
+    "miner-0": {
+      "frame": 33,
+      "calls": 43,
+      "triangles": 41394,
+      "points": 144,
+      "lines": 0
+    },
+    "miner-1": {
+      "frame": 38,
+      "calls": 43,
+      "triangles": 41394,
+      "points": 144,
+      "lines": 0
+    },
+    "miner-2": {
+      "frame": 43,
+      "calls": 43,
+      "triangles": 41394,
+      "points": 144,
+      "lines": 0
+    },
+    "miner-3": {
+      "frame": 54,
+      "calls": 43,
+      "triangles": 41394,
+      "points": 144,
+      "lines": 0
+    },
+    "cut": {
+      "frame": 56,
+      "calls": 6,
+      "triangles": 8368,
+      "points": 0,
+      "lines": 0
+    },
+    "edge": {
+      "frame": 57,
+      "calls": 5,
+      "triangles": 8768,
+      "points": 0,
+      "lines": 0
+    },
+    "hammer": {
+      "frame": 58,
+      "calls": 4,
+      "triangles": 8388,
+      "points": 0,
+      "lines": 0
+    },
+    "boom": {
+      "frame": 59,
+      "calls": 4,
+      "triangles": 7904,
+      "points": 0,
+      "lines": 0
+    },
+    "quench": {
+      "frame": 60,
+      "calls": 5,
+      "triangles": 10804,
+      "points": 0,
+      "lines": 0
+    }
+  }
+}
