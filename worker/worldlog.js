@@ -19,7 +19,7 @@ export function cleanCarve(m) {
   const x = num(m.x), y = num(m.y), z = num(m.z), R = num(m.R), pw = num(m.pw), ry = num(m.ry);
   if ([x, y, z, R, pw, ry].some(Number.isNaN)) return null;
   if (x * x + z * z > (WORLD_RADIUS + 6) ** 2 || y < -15 || y > 15) return null;
-  if (!(R > 0 && R <= 2.2 && pw > 0 && pw <= 3 && ry >= 0.5 && ry <= 1.2)) return null;
+  if (!(R > 0 && R <= 2.2 && pw > 0 && pw <= 8 && ry >= 0.5 && ry <= 1.2)) return null;
   const mined = Array.isArray(m.mined) ? [0, 1, 2, 3, 4].map(i => (i && Number.isInteger(m.mined[i]) && m.mined[i] >= 0 && m.mined[i] <= 60 ? m.mined[i] : 0)) : [0, 0, 0, 0, 0];
   return {c:[x, y, z, R, pw, ry], mined};
 }

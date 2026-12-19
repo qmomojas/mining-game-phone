@@ -124,11 +124,11 @@
   let shake = 0, hinted = false, eyeY = null;
   function aimDir() { return new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); }
   function strike(sw) {
-    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimDir(), 4.4), dir = aimDir();
+    const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimDir(), 4.4), dir = aimDir(), snapB = null, pwB = 1;
     // 吸附礦的閃光：準星附近（20° 內）、伸手可及（4.6 m）的閃光優先，手機揮鎬很難精準瞄準
     { const fwd = aimDir(); let best = null;
-      for (const g of glints) { if (!g.visible) continue; const v = g.position.clone().sub(o), d = v.length(); if (d > 4.6) continue; const ang = v.normalize().angleTo(fwd); if (ang < 0.35 && (!best || ang < best.ang)) best = {ang, d, v}; }
-      if (best) { const h = W.raycast(o, best.v, best.d + 0.6); if (h) { hit = h; dir = best.v; } } }
+      for (const g of glints) { if (!g.visible) continue; const v = g.position.clone().sub(o), d = v.length(); if (d > 4.6) continue; const ang = v.normalize().angleTo(fwd); if (ang < 0.35 && (!best || ang < best.ang)) best = {ang, d, v, b:g.userData.b}; }
+      if (best) { const h = W.raycast(o, best.v, best.d + 0.6); if (h) { hit = h; dir = best.v; snapB = best.b; } } }
     // 自動對準：準星沒對到岩壁時，往附近小範圍找最近的岩面（手機揮鎬時很難精準瞄準）
     if (!hit) { const e = new T.Euler(0, 0, 0, 'YXZ'); for (const [dp, dy] of [[-0.25, 0], [0.25, 0], [0, 0.3], [0, -0.3], [-0.45, 0], [-0.25, 0.3], [-0.25, -0.3], [0.45, 0], [-0.7, 0], [0.7, 0]]) {
         e.set(P.pitch + dp, P.yaw + dy, 0); const d = new T.Vector3(0, 0, -1).applyEuler(e), h = W.raycast(o, d, 4.2); if (h && (!hit || h.t < hit.t)) { hit = h; dir = d; } } }
@@ -136,14 +136,24 @@
     const s = Math.max(0.25, sw.s || 0.7);
     // 揮鎬：範圍大；橫揮：寬；鑿：範圍小但深、力道集中（適合挖礦藏）
     const R = sw.kind === 'jab' ? 0.85 : sw.dir === 'side' ? 1.35 : 1.2, pw = (sw.kind === 'jab' ? 3.0 : 2.4) * (0.7 + s * 0.5);   // 2026-12-19 調高：原本礦要敲 4–5 下
-    const c = hit.p.clone().addScaledVector(dir, sw.kind === 'jab' ? 0.25 : 0.1);
+    const q2 = v => Math.round(v * 100) / 100, ry = sw.dir === 'side' ? 0.9 : 0.7;
+    // 一般：在打到的岩面往裡挖一團
+    const pts = [hit.p.clone().addScaledVector(dir, sw.kind === 'jab' ? 0.25 : 0.1)];
+    // 打在閃光上：一下就要挖到礦（使用者：「不應該要兩下」）。
+    // 從打到的岩面朝礦心連續挖一條短坑（每 0.9 m 一團，最多 3 團），力道依礦的硬度加強；坑口就在你打的地方，看得到。
+    if (snapB && sw.kind !== 'jab') { const to = new T.Vector3(snapB.x, snapB.y, snapB.z).sub(hit.p), L = to.length(), depth = Math.min(2.6, Math.max(0.1, L - snapB.rad * 0.5));
+      if (L > 0.01) { to.normalize(); for (let d = 0.9; d < depth + 0.45 && pts.length < 3; d += 0.9) pts.push(hit.p.clone().addScaledVector(to, Math.min(d, depth))); }
+      pwB = 1.4 + W.ORE[snapB.t].hard * 0.6; }
     // 先取到小數第二位再挖：跟伺服器存下來、別人重播的數字一模一樣，大家的礦坑才不會有誤差
-    const q2 = v => Math.round(v * 100) / 100; c.set(q2(c.x), q2(c.y), q2(c.z));
-    const ry = sw.dir === 'side' ? 0.9 : 0.7, r = W.carve(c, q2(R), q2(pw), ry);
-    if (r.solid) { shareCarve(c, q2(R), q2(pw), ry, r.mined); tut.dug = true; }
+    const pwF = q2(pw * pwB), r = {solid:0, hard:0, mined:[0, 0, 0, 0, 0]};
+    pts.forEach((c, i) => { c.set(q2(c.x), q2(c.y), q2(c.z)); const ri = W.carve(c, q2(R), pwF, ry);
+      if (ri.solid) shareCarve(c, q2(R), pwF, ry, ri.mined);
+      r.solid += ri.solid; r.hard += ri.hard; ri.mined.forEach((v, t) => r.mined[t] += v); });
+    if (r.solid) tut.dug = true;
+    window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined};
     shake = 0.023 + s * 0.03; burst(hit.p, r);
     let got = 0, gotT = 0;
-    for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.floor(bagCells[t] / 2) - bag[t]; if (n > 0) { bag[t] += n; got += n; gotT = t; } }
+    for (let t = 1; t <= 4; t++) if (r.mined[t]) { bagCells[t] += r.mined[t]; const n = Math.ceil(bagCells[t] / 2) - bag[t]; /* 挖到一點礦就算一顆，不用敲兩下才進背包 */ if (n > 0) { bag[t] += n; got += n; gotT = t; } }
     const [near, nt] = W.oreProx(hit.p.x, hit.p.y, hit.p.z);
     if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); tut.ore = true; }
     else if (r.hard) { toast('底岩，挖不動', 0x8fa6c4); sfx('clank'); }
@@ -259,7 +269,7 @@
       const dir = new T.Vector3(b.x - o.x, b.y - o.y, b.z - o.z).normalize(), h = W.raycast(o, dir, Math.min(d + 1, 26));
       if (!h || d - h.t > b.rad + 2.4) continue;            // 礦離看得到的岩面太遠：還沒有閃光
       if (h.p.y < P.pos.y - 0.9 || h.p.y > P.pos.y + 3.0) continue;   // 太高（洞頂）或太低：手搆不到，不要引導玩家過去
-      const g = glints[n++]; g.position.copy(h.p).addScaledVector(dir, -0.12); g.visible = true; g.userData.t = b.t;
+      const g = glints[n++]; g.position.copy(h.p).addScaledVector(dir, -0.12); g.visible = true; g.userData.t = b.t; g.userData.b = b;
       if (!nearest || h.t < nearest.d) nearest = {p:g.position.clone(), d:h.t}; }
     for (let i = n; i < glints.length; i++) glints[i].visible = false;
   }
