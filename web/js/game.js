@@ -92,6 +92,7 @@
   }
   function holding(now) {
     if (!aim.holdOn) return false;
+    if (aim.low) return true;   // 手機朝下（放在膝蓋、劈到底）：不是在瞄準，畫面停在之前瞄的地方
     if (now < (aim.holdUntil || 0)) return true;
     // 真的揮了（收到手勢）：手機往下指著停住時也不跟，等舉回揮之前的方向附近（35° 內）才放開，最多 1.6 秒
     if (aim.armed && aim.preQ && now - aim.holdStart < 1600 && 2 * Math.acos(Math.min(1, Math.abs(aim.tq.dot(aim.preQ)))) > 0.6) return true;
@@ -100,10 +101,13 @@
   function stepAim(dt) {
     if (!phoneLive()) return;
     const now = performance.now();
-    aim.frozen = holding(now);
     aim.q.slerp(aim.tq, 1 - Math.exp(-dt * 45));
+    const f = new T.Vector3(0, 0, -1).applyQuaternion(aim.q), yaw = Math.atan2(-f.x, -f.z), pitch = Math.asin(Math.max(-1, Math.min(1, f.y)));
+    // 手機往下指超過 50°（休息時放膝蓋上、或劈下去的過程）：當作沒在瞄準，視角退回剛才穩定瞄準的方向並停住
+    aim.low = pitch < -0.87;
+    if (aim.low) startHold(now);
+    aim.frozen = holding(now);
     if (!aim.frozen) {
-      const f = new T.Vector3(0, 0, -1).applyQuaternion(aim.q), yaw = Math.atan2(-f.x, -f.z), pitch = Math.asin(Math.max(-1, Math.min(1, f.y)));
       const inside = Math.max(-DZ, Math.min(DZ, yaw)), over = yaw - inside;
       aim.base += over * 2.2 * dt;
       aim.yawT = aim.base + inside; aim.pitchT = Math.max(-1.1, Math.min(1.1, pitch));

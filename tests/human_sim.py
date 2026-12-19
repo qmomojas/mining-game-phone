@@ -6,7 +6,8 @@ import asyncio, math, sys, random, json
 from playwright.async_api import async_playwright
 WORLD = sys.argv[1] if len(sys.argv) > 1 else 'h1'
 JIT = float(sys.argv[2]) if len(sys.argv) > 2 else 60
-SLOW = float(sys.argv[3]) if len(sys.argv) > 3 else 1   # 劈的速度倍率：2 = 慢一倍（比較輕的劈法）
+SLOW = float(sys.argv[3]) if len(sys.argv) > 3 else 1
+LAP = len(sys.argv) > 4 and sys.argv[4] == 'lap'   # 劈的速度倍率：2 = 慢一倍（比較輕的劈法）
 random.seed(hash(WORLD) & 0xffff)
 
 # 網路：手機送出的每包延遲 15ms + 指數分布（平均 JIT/2），偶爾塞車 250ms；保持順序（WebSocket 本來就有序）
@@ -59,7 +60,9 @@ window.__sim = (() => {
     look(da, db) { st.ta += da; st.tb = Math.max(20, Math.min(160, st.tb + db)); },
     rest() { st.tb = 90; },
     // 影片裡的劈法：從頭旁邊（直立）稍微往後舉 → 往下劈到膝蓋 → 停一下 → 舉回來
-    chop(k = 1) { st.keys = [{ms:260, b:st.b + 28}, {ms:230 * k, b:st.b - 95, curve:'in'}, {ms:280, b:st.b - 95}, {ms:480, b:st.b}]; },
+    chop(k = 1) { if (window.__lapStyle) { // 從膝蓋開始：先放到膝蓋（慢）、快速舉到頭旁邊、馬上劈下去、再回到瞄準的姿勢
+        st.keys = [{ms:500, b:st.b - 85}, {ms:260, b:st.b + 20}, {ms:230 * k, b:st.b - 85, curve:'in'}, {ms:250, b:st.b - 85}, {ms:600, b:st.b}]; return; }
+      st.keys = [{ms:260, b:st.b + 28}, {ms:230 * k, b:st.b - 95, curve:'in'}, {ms:280, b:st.b - 95}, {ms:480, b:st.b}]; },
     get busy() { return !!st.keys; },
   };
 })();
@@ -74,7 +77,9 @@ async def main():
         ph = await b.new_page(viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True); ph.on("pageerror", lambda e: errs.append('P:' + str(e)[:200]))
         await ph.add_init_script(NET)
         await ph.goto(f"http://localhost:8787/p/{code}"); await ph.click('#go'); await ph.wait_for_timeout(300)
-        await ph.evaluate(SIM); await ph.wait_for_timeout(600); await ph.click('#zero'); await scr.wait_for_timeout(600)
+        await ph.evaluate(SIM)
+        if LAP: await ph.evaluate('window.__lapStyle = 1')
+        await ph.wait_for_timeout(600); await ph.click('#zero'); await scr.wait_for_timeout(600)
         V = "[__game.P.yaw*180/Math.PI, __game.P.pitch*180/Math.PI]"
 
         # ---- 1) 上下看：手機往上抬 35° 再放回，量視角跟得多緊 ----

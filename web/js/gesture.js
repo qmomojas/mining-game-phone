@@ -35,10 +35,11 @@
       const k = 0.08; for (let i = 0; i < 3; i++) this.g[i] += ([s.ax, s.ay, s.az][i] - this.g[i]) * k;
       const acc = s.lx != null ? Math.hypot(s.lx, s.ly, s.lz) : Math.hypot(s.ax - this.g[0], s.ay - this.g[1], s.az - this.g[2]);
       const gyro = Math.hypot(s.rx || 0, s.ry || 0, s.rz || 0);
+      const upPrev = this.upPrev; if (s.up != null) this.upPrev = s.up;
       // ---- 揮：陀螺儀的一段 ----
       let ev = null;
       if (gyro > o.swingGyro * 0.6) {
-        if (!this.seg) this.seg = {t0:s.t, gyro:0, acc:0, rx:0, ry:0, rz:0};
+        if (!this.seg) this.seg = {t0:s.t, gyro:0, acc:0, rx:0, ry:0, rz:0, up0:upPrev};
         const g = this.seg; g.acc = Math.max(g.acc, acc);
         if (gyro > g.gyro) { g.gyro = gyro; g.rx = s.rx || 0; g.ry = s.ry || 0; g.rz = s.rz || 0; }
       }
@@ -47,12 +48,17 @@
         this.seg = null; this.segEnd = s.t; g.acc = Math.max(g.acc, acc);
         const dur = s.t - g.t0;
         if (dur <= 700 && s.t - this.last >= o.cooldown) {
-          if (g.gyro >= o.swingGyro && g.acc >= o.swingAcc) {
+          // 有手機姿態時：看手機頂端在這一下是往下還是往上。往上＝舉起來（準備劈），不挖也不提醒。
+          // 2026-12-19 使用者回報「變成手抬起來挖礦」：從膝蓋開始時，舉起來是第一下，被當成挖、真正劈下去反而被當成收手。
+          const dUp = g.up0 != null && s.up != null ? s.up - g.up0 : null;
+          if (dUp != null && dUp > 0.2) { this.lastSw = null; }
+          else if (g.gyro >= o.swingGyro && g.acc >= o.swingAcc) {
             const ax = Math.abs(g.rx), side = Math.max(Math.abs(g.ry), Math.abs(g.rz));
             ev = {type:'swing', dir: ax >= side ? (g.rx < 0 ? 'down' : 'up') : 'side', strength: Math.min(1, (g.acc - o.swingAcc) / 30 + (g.gyro - o.swingGyro) / 900 + 0.35)};
             // 收回：劈完把手舉回來是反方向的一揮，1.5 秒內同一個主軸、方向相反 → 不算
             const axis = ax >= side ? 'x' : (Math.abs(g.ry) > Math.abs(g.rz) ? 'y' : 'z'), sign = Math.sign(g['r' + axis]);
-            if (this.lastSw && s.t - this.lastSw.t < 1500 && this.lastSw.axis === axis && this.lastSw.sign !== sign) { this.lastSw = null; ev = null; }
+            if (dUp != null && dUp < -0.2) { ev.dir = 'down'; this.lastSw = null; }   // 確定是往下劈：一定算
+            else if (this.lastSw && s.t - this.lastSw.t < 1500 && this.lastSw.axis === axis && this.lastSw.sign !== sign) { this.lastSw = null; ev = null; }
             else this.lastSw = {t:s.t, axis, sign};
           } else if (g.gyro >= o.swingGyro * 0.6 && g.acc >= o.swingAcc * 0.65 && s.t - (this.lastSw ? this.lastSw.t : -1e9) > 1500)
             // 差一點：先記著，0.4 秒內沒接著真的劈下去才提醒（劈之前往後舉那一下不要被說「再用力」）

@@ -22,4 +22,12 @@ ok(run(synth('wobble'), true).length === 0 && run(synth('walk'), true).length ==
 // 使用者實拍的動作：劈下去再舉回來＝只算一下；連劈兩次＝兩下
 const cr = run(synth('chop-return')); ok(cr.length === 1 && cr[0].dir === 'down', 'chop then lift back -> 1 swing ' + JSON.stringify(cr.map(e => e.dir)));
 const two = run([...synth('chop-return'), ...synth('chop-return', 3000)]); ok(two.length === 2, 'two chops -> 2 swings, got ' + two.length);
+// 使用者回報：從膝蓋開始，先舉起來再劈 → 舉起來那下被當成挖。手機姿態（up）要讓「舉」不算、「劈」才算
+{ const out = []; let t = 0, up = 0.1; const dt = 1000 / 60, push = (n, f) => { for (let i = 0; i < n; i++, t += dt) out.push(Object.assign({t, ax:0, ay:9.81, az:0, rx:0, ry:0, rz:0, up}, f(i / n))); };
+  push(20, () => ({}));
+  push(18, u => { const b = Math.sin(u * Math.PI); up = 0.1 + 0.85 * u; return {rx:480 * b, az:-16 * b, up}; });   // 舉起來
+  push(10, () => ({}));
+  const tChop = t; push(14, u => { const b = Math.sin(u * Math.PI); up = 0.95 - 0.9 * u; return {rx:-620 * b, az:18 * b, up}; });   // 劈下去
+  push(30, () => ({}));
+  const e = run(out); ok(e.length === 1 && e[0].t >= tChop, 'raise then chop -> 1 dig, at the chop ' + JSON.stringify(e.map(x => [x.dir, Math.round(x.t), Math.round(tChop)]))); }
 process.exit(fail ? 1 : 0);
