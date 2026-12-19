@@ -7,7 +7,7 @@
   $('code').value = (qs.get('room') || localStorage.getItem('room') || '').toUpperCase();
   let net = null, det = new Gesture.GestureDetector(), mode = 'mine';
   let screenOn = false, yaw0 = null, pitch0 = 0, lastLook = 0, freezeUntil = 0, dragYaw = 0, dragPitch = 0;
-  let orient = {a:0, b:0, g:0, ok:false}, rec = null;
+  let orient = {a:0, b:0, g:0, ok:false}, rec = null, gyroAim = localStorage.getItem('gyroAim') === '1';
   const ORE = {1:'銅頁石', 2:'翠晶', 3:'熔晶', 4:'虹晶'};
 
   $('go').onclick = async () => {
@@ -34,24 +34,28 @@
   function setConn(t, cls) { $('conn').textContent = t; $('conn').className = 'chip ' + (cls || ''); }
   function onMsg(m) {
     if (m.t === 'hello' || m.t === 'peer') { if (m.t === 'hello' ? m.peer : m.role === 'screen') screenOn = m.t === 'hello' ? m.peer : m.on; setConn(screenOn ? '已連上螢幕' : '等待電腦螢幕…', screenOn ? 'ok' : ''); }
+    if (m.t === 'hit' && m.miss) { flash('揮空了', '走近岩壁，螢幕準星變亮再揮'); return; }
     if (m.t === 'hit') {
       const ore = ORE[m.ore];
       flash(ore ? `${ore} +${m.n || 1}` : (m.hard ? '太硬了！' : '碎石'), ore ? `背包 ${ore} ${m.total || ''}` : (m.near ? '碎石帶著光…附近有礦' : ''), !!ore);
       if (navigator.vibrate) navigator.vibrate(ore ? [30, 40, 60] : m.hard ? [80] : [25]);
     }
-    if (m.t === 'mode') { mode = m.mode; $('modeTxt').textContent = mode === 'forge' ? '打造' : '挖礦'; }
+    if (m.t === 'mode') { mode = m.mode; }
   }
 
   // ---- 瞄準：手機方向（揮鎬的瞬間凍結，免得畫面亂甩）＋拖曳 ----
   function calibrate() { yaw0 = orient.a; pitch0 = orient.b; dragYaw = 0; dragPitch = 0; }
-  $('calib').onclick = () => { calibrate(); flash('已校準', '手機現在的方向 = 正前方'); };
+  // 歸零：手機現在的方向當正前方，螢幕視角拉回水平
+  $('zero').onclick = () => { calibrate(); held = null; net && net.send({t:'recenter'}); if (navigator.vibrate) navigator.vibrate(20); flash('已歸零', '畫面回到正前方、水平'); };
+  function setAim(on) { gyroAim = on; localStorage.setItem('gyroAim', on ? '1' : '0'); $('aimMode').textContent = '體感瞄準：' + (on ? '開' : '關'); $('aimMode').classList.toggle('on', on); if (on) { calibrate(); net && net.send({t:'recenter'}); } }
+  $('aimMode').onclick = () => setAim(!gyroAim); setAim(gyroAim);
   function lookNow() {
     if (!orient.ok || yaw0 === null) return {y:dragYaw, p:dragPitch};
     let dy = yaw0 - orient.a; dy = ((dy + 540) % 360) - 180;
     return {y:dy * 0.9 + dragYaw, p:Math.max(-70, Math.min(70, (orient.b - pitch0) * 0.9 + dragPitch))};
   }
   let held = null;
-  function sendLook(now) { if (now - lastLook < 33 || now < freezeUntil) return; lastLook = now; const l = lookNow(); if (!held || l.y !== held.y || l.p !== held.p) { held = l; net && net.send({t:'look', y:+l.y.toFixed(1), p:+l.p.toFixed(1)}); } }
+  function sendLook(now) { if (!gyroAim || now - lastLook < 33 || now < freezeUntil) return; lastLook = now; const l = lookNow(); if (!held || l.y !== held.y || l.p !== held.p) { held = l; net && net.send({t:'look', y:+l.y.toFixed(1), p:+l.p.toFixed(1)}); } }
 
   // ---- 感測 → 手勢 ----
   let accMax = 0, gyroMax = 0;
@@ -76,17 +80,27 @@
   let flashT = null;
   function flash(big, small, ore) { const f = $('flash'); $('flashBig').textContent = big; $('flashSmall').textContent = small || ''; f.classList.add('pop'); f.classList.toggle('ore', !!ore); clearTimeout(flashT); flashT = setTimeout(() => f.classList.remove('pop'), 220); }
 
-  // ---- 按住前進／後退；在前進區拖曳 = 轉頭（沒有陀螺儀時也能玩）----
-  function hold(el, f) {
-    let id = null, sx = 0, sy = 0, by = 0, bp = 0, moved = false;
-    el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); el.classList.add('on'); sx = e.clientX; sy = e.clientY; by = dragYaw; bp = dragPitch; moved = false; net && net.send({t:'move', f}); });
-    el.addEventListener('pointermove', e => { if (e.pointerId !== id || !f) return; const dx = e.clientX - sx, dy = e.clientY - sy; if (Math.hypot(dx, dy) > 14) moved = true;
-      if (moved) { dragYaw = by + dx * 0.35; dragPitch = Math.max(-70, Math.min(70, bp - dy * 0.3)); sendLook(performance.now()); } });
-    const up = e => { if (e.pointerId !== id) return; id = null; el.classList.remove('on'); net && net.send({t:'move', f:0}); };
+  // ---- 圓形搖桿：上下＝前進後退、左右＝橫移；放開自動回中 ----
+  (() => {
+    const el = $('stick'), knob = $('knob'); let id = null, last = {x:0, y:0}, sentAt = 0;
+    const send = (x, y, force) => { const now = performance.now(); if (!force && now - sentAt < 50) return; if (!force && Math.abs(x - last.x) < 0.04 && Math.abs(y - last.y) < 0.04) return; sentAt = now; last = {x, y}; net && net.send({t:'move', x:+x.toFixed(2), y:+y.toFixed(2)}); };
+    const at = e => { const r = el.getBoundingClientRect(), R = r.width / 2; let dx = (e.clientX - r.left - R) / (R * 0.72), dy = (e.clientY - r.top - R) / (R * 0.72); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+      knob.style.transform = `translate(${dx * R * 0.72}px, ${dy * R * 0.72}px)`; const dz = l < 0.15 ? 0 : 1; send(dx * dz, -dy * dz); };
+    el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); at(e); });
+    el.addEventListener('pointermove', e => { if (e.pointerId === id) at(e); });
+    const up = e => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; send(0, 0, true); };
     el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-  }
-  hold($('walk'), 1); hold($('back'), -1);
-  $('mode').onclick = () => { mode = mode === 'mine' ? 'forge' : 'mine'; $('modeTxt').textContent = mode === 'forge' ? '打造' : '挖礦'; net && net.send({t:'mode', mode}); };
+  })();
+  // ---- 轉頭區：拖曳轉視角（送增量，螢幕端直接轉）----
+  (() => {
+    const el = $('look'); let id = null, px = 0, py = 0, acc = {dx:0, dy:0}, t = null;
+    const flush = () => { t = null; if (Math.abs(acc.dx) + Math.abs(acc.dy) < 0.05) return; net && net.send({t:'turn', dx:+acc.dx.toFixed(2), dy:+acc.dy.toFixed(2)}); acc = {dx:0, dy:0}; };
+    el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); px = e.clientX; py = e.clientY; el.classList.add('on'); });
+    el.addEventListener('pointermove', e => { if (e.pointerId !== id) return; acc.dx += (e.clientX - px) * 0.35; acc.dy += (e.clientY - py) * 0.3; px = e.clientX; py = e.clientY; if (!t) t = setTimeout(flush, 33); });
+    const up = e => { if (e.pointerId !== id) return; id = null; el.classList.remove('on'); flush(); };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  })();
+  $('mode') && ($('mode').onclick = () => {});
 
   // ---- 錄一段原始感測傳給電腦（調手勢門檻用）----
   $('rec').onclick = () => { rec = []; rec.t0 = performance.now(); $('rec').textContent = '錄製中…請揮幾下'; };

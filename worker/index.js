@@ -21,6 +21,21 @@ export default {
       if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', {status:426});
       return env.WORLDS.get(env.WORLDS.idFromName(w)).fetch(req);
     }
+    // 自我檢查：伺服器自己連一次配對房間和世界，回報收到什麼（部署後確認用）
+    if (url.pathname === '/diag') {
+      const out = {};
+      for (const [name, ns, q] of [['room', env.ROOMS, 'room=DIAG&role=screen'], ['world', env.WORLDS, 'w=diag']]) {
+        try {
+          const key = name === 'room' ? 'DIAG' : 'diag';
+          const res = await ns.get(ns.idFromName(key)).fetch(new Request(`${url.origin}/${name === 'room' ? 'ws' : 'world'}?${q}`, {headers:{Upgrade:'websocket'}}));
+          const ws = res.webSocket; if (!ws) { out[name] = 'no websocket, status ' + res.status; continue; }
+          ws.accept();
+          out[name] = await new Promise(r => { const t = setTimeout(() => r('timeout'), 3000); ws.addEventListener('message', e => { clearTimeout(t); r(String(e.data).slice(0, 200)); }); });
+          ws.close();
+        } catch (e) { out[name] = 'error: ' + (e && e.stack || e); }
+      }
+      return new Response(JSON.stringify(out, null, 2), {headers:{'content-type':'application/json'}});
+    }
     // 手機掃碼的短網址：/p/ABCD → phone.html?room=ABCD
     const m = url.pathname.match(/^\/p\/([A-Za-z0-9]{4,8})\/?$/);
     if (m) return Response.redirect(`${url.origin}/phone.html?room=${m[1].toUpperCase()}`, 302);

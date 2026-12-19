@@ -33,3 +33,17 @@ details { font-size:12px; color:var(--mut); background:var(--panel); border:1px 
 .meters div { display:flex; align-items:center; gap:8px; margin:6px 0; }
 .meters i { flex:1; height:6px; border-radius:3px; background:linear-gradient(90deg, var(--cyan) var(--v, 0%), rgba(255,255,255,.08) var(--v, 0%)); }
 .meters em { width:44px; text-align:right; font-style:normal; color:var(--ink); }
+
+.zero { align-self:center; width:min(260px, 70vw); padding:14px; font-size:20px; font-weight:900; letter-spacing:.3em; color:#03141a; border:0; border-radius:999px; background:linear-gradient(90deg, #ffd27a, #ffb347); box-shadow:0 0 24px rgba(255,179,71,.35); }
+.zero:active { transform:scale(.96); }
+.controls { flex:1; display:flex; gap:14px; align-items:stretch; min-height:0; }
+.stick { position:relative; flex:1; aspect-ratio:1/1; max-height:100%; align-self:center; border-radius:50%; border:2px solid rgba(62,242,208,.35); background:radial-gradient(circle, rgba(62,242,208,.14), rgba(62,242,208,.03) 70%); touch-action:none; }
+.stick small { position:absolute; left:0; right:0; bottom:8%; text-align:center; color:var(--mut); font-size:12px; }
+.stick::before, .stick::after { content:""; position:absolute; left:50%; top:50%; background:rgba(62,242,208,.18); }
+.stick::before { width:2px; height:70%; transform:translate(-50%,-50%); }
+.stick::after { height:2px; width:70%; transform:translate(-50%,-50%); }
+.knob { position:absolute; left:50%; top:50%; width:34%; height:34%; margin:-17% 0 0 -17%; border-radius:50%; background:radial-gradient(circle at 35% 30%, #9ff8e6, #2bbfa6); box-shadow:0 0 20px rgba(62,242,208,.5); z-index:1; }
+.lookpad { flex:.8; border-radius:22px; border:1px solid var(--line); background:linear-gradient(180deg, rgba(138,180,255,.1), rgba(138,180,255,.02)); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; font-weight:800; font-size:16px; touch-action:none; text-align:center; padding:8px; }
+.lookpad small { font-size:11px; color:var(--mut); font-weight:400; }
+.lookpad.on { background:linear-gradient(180deg, rgba(138,180,255,.3), rgba(138,180,255,.06)); }
+.chip.btn.on { color:var(--cyan); border-color:rgba(62,242,208,.6); }
