@@ -11,7 +11,7 @@ Codex、Claude 和其他 agent 都照這份做。`CLAUDE.md` 只是指回這裡�
 
 ## 開工前必讀
 1. `docs/decisions/` 最新的幾篇。
-2. 做畫面、美術、模型、光影、特效：先讀 `docs/art-style/README.md`。畫風還沒定稿，第一步是提案。
+2. 做畫面、美術、模型、光影、特效：先讀 `docs/art-style/README.md`。畫風還沒定稿，第一步是提案。做礦鎬、武器、鍛造場景還要讀 `docs/art-style/forge-brief.md`（打造玩法對模型的限制）和參考影片 `docs/motion/refs/forge-ref.mp4`。
 3. 做動作、動畫、手勢、打造演出：先讀 `docs/motion/`。每個手勢一張規格卡，有 4 格分鏡、節奏、感測判定和畫面要發生的事。動畫的時間要對上卡片的節奏，外觀怎麼呈現由美術設計。
 4. 改連線或世界（礦脈、挖掘紀錄）：先讀 `docs/protocol.md` 和 `docs/decisions/0003-shared-finite-world.md`。`web/js/world.js` 的地形與礦脈計算必須保持跨瀏覽器一致（不要用 Math.sin、Math.random、Math.hypot 算地形或礦）。
 
