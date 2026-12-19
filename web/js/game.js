@@ -49,10 +49,14 @@
     for (const ax of ['x', 'z']) { const step = mv[ax] * sp * dt; if (!step) continue; const nx = P.pos.x + (ax === 'x' ? step : 0), nz = P.pos.z + (ax === 'z' ? step : 0);
       if (!bodyHit(nx, P.pos.y, nz)) { P.pos.x = nx; P.pos.z = nz; }
       else if (P.ground && !bodyHit(nx, P.pos.y + 0.45, nz)) { P.pos.x = nx; P.pos.z = nz; P.pos.y += 0.45; } }   // 爬上小台階
+    const wasGround = P.ground;
     P.vel.y -= 22 * dt; if (k.Space && P.ground) { P.vel.y = 6.5; P.ground = false; }
     let ny = P.pos.y + P.vel.y * dt; P.ground = false;
-    if (P.vel.y <= 0) { // 落地：腳底進到岩石就往上推出來
-      if (solidAt(P.pos.x, ny, P.pos.z)) { let up = 0; while (up < 1.2 && solidAt(P.pos.x, ny + up, P.pos.z)) up += 0.04; ny += up; P.vel.y = 0; P.ground = true; }
+    // 找地面：在 [lo, hi] 之間二分到 5 mm（以前用 4 cm 一格往上推，每幀上下抖，畫面會一直晃）
+    const surface = (lo, hi) => { for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (solidAt(P.pos.x, m, P.pos.z)) lo = m; else hi = m; } return hi; };
+    if (P.vel.y <= 0) {
+      if (solidAt(P.pos.x, ny, P.pos.z)) { ny = surface(ny, ny + 1.2); P.vel.y = 0; P.ground = true; }
+      else if (wasGround && solidAt(P.pos.x, ny - 0.25, P.pos.z)) { ny = surface(ny - 0.25, ny); P.vel.y = 0; P.ground = true; }   // 下坡時貼著地走，不要一彈一彈
     } else if (solidAt(P.pos.x, ny + 1.75, P.pos.z)) { P.vel.y = 0; ny = P.pos.y; }
     P.pos.y = Math.max(W.YB + 1, ny);
   }
@@ -82,7 +86,7 @@
 
   // ---- 挖掘 ----
   const bag = [0, 0, 0, 0, 0], bagCells = [0, 0, 0, 0, 0];
-  let shake = 0, hinted = false;
+  let shake = 0, hinted = false, eyeY = null;
   function aimDir() { return new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); }
   function strike(sw) {
     const o = cam.getWorldPosition(new T.Vector3()); let hit = W.raycast(o, aimDir(), 4.2), dir = aimDir();
@@ -229,7 +233,8 @@
     if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
     physics(dt); W.stream(P.pos, 2);
     shake *= Math.pow(0.002, dt);
-    cam.position.set(P.pos.x + (Math.random() - 0.5) * shake, P.pos.y + EYE + (Math.random() - 0.5) * shake, P.pos.z);
+    eyeY = eyeY === null ? P.pos.y : eyeY + (P.pos.y - eyeY) * Math.min(1, dt * 14);
+    cam.position.set(P.pos.x + (Math.random() - 0.5) * shake, eyeY + EYE + (Math.random() - 0.5) * shake, P.pos.z);
     cam.rotation.set(0, 0, 0); cam.rotateY(P.yaw); cam.rotateX(P.pitch);
     animPick(dt, clock); stepBits(dt);
     // 孢子：在玩家周圍 9 公尺的盒子裡飄，超出就換到另一邊
