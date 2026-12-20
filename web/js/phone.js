@@ -146,9 +146,14 @@
     ST = m; const me = m.me, el = $('panel'); if (!me) return;
     $('pGold').textContent = me.gold; $('pFrag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pPick').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
     const h = Panel.html(m, gotOrient ? 'gyro' : 'stick');   // 沒有陀螺儀：說明改成用搖桿和按鈕
-    if (h !== el._h) { el._h = h; el.innerHTML = h; } el.classList.toggle('hidden', !h);
+    const title = (/<h3>(.*?)<\/h3>/.exec(h) || [])[1] || '';
+    if (m.station !== el._st || m.forge !== el._fs) { el._st = m.station; el._fs = m.forge; el.classList.remove('min'); }   // 換站點或鍛造換步驟：自動打開
+    if (h !== el._h) { el._h = h; el.innerHTML = `<div class="sheetHead"><b>${title}</b><button data-sheet="1">${el.classList.contains('min') ? '▲ 打開' : '▼ 收起'}</button></div><div class="sheetBody">${h}</div>`; }
+    el.classList.toggle('hidden', !h);
   }
   Panel.bind($('panel'), m => act(m));
+  // 收起／打開抽屜（收起時搖桿就露出來，可以走開）
+  $('panel').addEventListener('click', e => { const b = e.target.closest('button[data-sheet]'); if (!b) return; const el = $('panel'); el.classList.toggle('min'); b.textContent = el.classList.contains('min') ? '▲ 打開' : '▼ 收起'; });
 
   // ---- 卡住了：按住 1 秒回大廳（按住才算，避免揮的時候誤觸）----
   (() => { const b = $('home'); let tm = null;

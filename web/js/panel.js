@@ -26,7 +26,8 @@
       }
       else if (f) h = `<h3>鍛造坊</h3><p class="fine">你有一把鍛到一半的${R.material[f.mat].name}（+${f.q}，下一步：${NAME[f.step] || f.step}）。</p><button class="go" data-a="forgeResume">繼續鍛造</button><button data-a="abort" class="danger">放棄（退碎片）</button><button data-a="close">離開</button>`;
       else h = '<h3>鍛造坊・選鋼胚</h3><p class="fine">鋼胚的礦決定鎬的等級；碎片可以抵金幣。</p>' + [1, 2, 3, 4].map(t => { const mt = R.material[t], can = me.ore[t] >= mt.ore && me.gold + me.frag >= mt.gold;
-        return `<div class="row"><span class="nm">${mt.name}<br><small>${mt.ore} 顆${R.names[t]}＋${mt.gold} 金（你有 ${me.ore[t]} 顆）</small></span><button class="go" data-a="forgeStart" data-mat="${t}" ${can ? '' : 'disabled'}>鍛造</button></div>`; }).join('')
+        const why = can ? '' : [me.ore[t] < mt.ore ? `差 ${mt.ore - me.ore[t]} 顆${R.names[t]}` : '', me.gold + me.frag < mt.gold ? `差 ${mt.gold - me.gold - me.frag} 金幣（去收購站賣礦）` : ''].filter(Boolean).join('、');
+        return `<div class="row"><span class="nm">${mt.name}<br><small>${mt.ore} 顆${R.names[t]}＋${mt.gold} 金（你有 ${me.ore[t]} 顆）</small>${why ? `<br><span class="why">${why}</span>` : ''}</span><button class="go" data-a="forgeStart" data-mat="${t}" ${can ? '' : 'disabled'}>鍛造</button></div>`; }).join('')
         + '<button data-a="close">離開</button>';
     }
     if (m.region) h += `<button class="go" data-a="region">前往新礦區「${m.region}」</button>`;
@@ -34,7 +35,7 @@
   }
   // 綁按鈕：send(m) 送出動作；危險動作（放棄）要按兩次；按住型按鈕送 holdOn／holdOff
   function bind(el, send) {
-    el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled || b.dataset.hold) return; const d = b.dataset;
+    el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled || b.dataset.hold || !b.dataset.a) return; const d = b.dataset;
       if (b.classList.contains('danger') && !b.classList.contains('sure')) { b.classList.add('sure'); const t = b.textContent; b.textContent = '確定？再按一次'; setTimeout(() => { b.classList.remove('sure'); b.textContent = t; }, 3000); return; }
       if (d.a === 'sell') send({a:'sell', ore:+d.ore, n:d.n === 'all' ? 'all' : +d.n});
       else if (d.a === 'forgeStart') send({a:'forgeStart', mat:+d.mat});

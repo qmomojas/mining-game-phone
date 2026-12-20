@@ -228,3 +228,5 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
 #guide.min #steps{display:none}
 
 body.forging #guide,body.forging #arrow,body.forging #homeArrow,body.forging #cross,body.forging #hint,body.forging #station,body.forging #prog{display:none}
+
+#pcPanel .why{font-size:11px;color:#ffb3a8}

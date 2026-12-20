@@ -86,7 +86,22 @@ async def mode_b(b):
     await ph.click('#panel button[data-a=close]'); await ph.wait_for_timeout(400); closed = await ph.is_hidden('#panel')
     await s.evaluate("(()=>{const P=__game.P; P.pos.set(0, P.pos.y, 6);})()"); await s.wait_for_timeout(500)
     check('B 手機面板「離開」收得起來', closed)
-    await goto(s, 'forge'); await ph.wait_for_selector('#panel button[data-a=forgeStart][data-mat="2"]:not([disabled])', timeout=4000); await ph.click('#panel button[data-a=forgeStart][data-mat="2"]')
+    await goto(s, 'forge'); await ph.wait_for_selector('#panel button[data-a=forgeStart][data-mat="2"]:not([disabled])', timeout=4000)
+    # 手機面板是底部抽屜：內容可以捲、可以收起來；收起來搖桿露出來、推得動、走得開（使用者回報：面板蓋住搖桿、不能捲、走不開）
+    await ph.screenshot(path='/tmp/phone_forge.png')
+    sb = await ph.evaluate("(()=>{const b=document.querySelector('#panel .sheetBody'); return [b.scrollHeight > b.clientHeight, getComputedStyle(b).overflowY]})()")
+    if sb[0]:
+        await ph.evaluate("document.querySelector('#panel .sheetBody').scrollTop = 0"); bb = await ph.locator('#panel .sheetBody').bounding_box()
+        await ph.mouse.move(bb['x'] + 30, bb['y'] + bb['height'] - 20); await ph.mouse.wheel(0, 300); await ph.wait_for_timeout(300)
+        check('B 手機面板內容捲得動', await ph.evaluate("document.querySelector('#panel .sheetBody').scrollTop") > 0)
+    await ph.click('#panel button[data-sheet]'); await ph.wait_for_timeout(200)
+    st = await ph.evaluate("(()=>{const r=document.getElementById('stick').getBoundingClientRect(), e=document.elementFromPoint(r.x+r.width/2, r.y+r.height/2); return [Math.round(r.height), !!(e && e.closest('#stick'))]})()")
+    check('B 收起面板後搖桿露出來', st[0] > 150 and st[1], str(st))
+    p0 = await s.evaluate("[__game.P.pos.x, __game.P.pos.z]"); bb = await ph.locator('#stick').bounding_box(); cx, cy = bb['x'] + bb['width'] / 2, bb['y'] + bb['height'] / 2
+    await ph.mouse.move(cx, cy); await ph.mouse.down(); await ph.mouse.move(cx, cy + bb['height'] * 0.45, steps=4); await s.wait_for_function('__game.station === null', timeout=8000); await ph.mouse.up()
+    p1 = await s.evaluate("[__game.P.pos.x, __game.P.pos.z]")
+    check('B 收起後用搖桿走得開', ((p1[0]-p0[0])**2 + (p1[1]-p0[1])**2) ** 0.5 > 0.5 and await s.evaluate("__game.station") is None, f'{p0} → {p1}')
+    await goto(s, 'forge');     await ph.wait_for_selector('#panel:not(.min) button[data-a=forgeStart][data-mat="2"]:not([disabled])', timeout=4000); await ph.click('#panel button[data-a=forgeStart][data-mat="2"]')
     await s.wait_for_function("__game.forgeStep === 'cut'", timeout=4000)
     txt = await ph.text_content('#panel'); check('B 手機說明改成用搖桿', '搖桿' in txt, txt[:40])
     await ph.click('#panel button[data-a=pause]'); await s.wait_for_timeout(300)

@@ -73,7 +73,15 @@ details { font-size:12px; color:var(--mut); background:var(--panel); border:1px 
 /* 錢包、站點面板（收購站／鍛造坊／新礦區） */
 .wallet{margin:4px 16px 0;padding:6px 10px;border-radius:10px;background:#141b29;color:#ffe7a8;font-size:14px;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
 .wallet b{font-size:18px}.wallet span{color:#cdb8ff;font-size:12px}.wallet em{margin-left:auto;font-style:normal;color:#cfe8ff;font-size:12px}
-.panel{margin:8px 12px 0;padding:12px;border-radius:14px;background:#151d2c;border:1px solid #ffd678;color:#f2ecdf;display:flex;flex-direction:column;gap:8px}
+.panel{position:fixed;left:10px;right:10px;bottom:max(10px, env(safe-area-inset-bottom));z-index:20;max-height:46vh;border-radius:16px;background:#151d2c;border:1px solid #ffd678;color:#f2ecdf;display:flex;flex-direction:column;box-shadow:0 -8px 30px rgba(0,0,0,.5)}
+/* 站點面板＝底部抽屜：內容自己捲動（整頁不能捲，搖桿才不會跟著動）；可以收成一條，搖桿就露出來 */
+.panel .sheetHead{display:flex;align-items:center;gap:8px;padding:8px 10px 6px 14px;border-bottom:1px solid rgba(255,214,120,.2)}
+.panel .sheetHead b{flex:1;color:#ffd678;font-size:15px}
+.panel .sheetHead button{padding:8px 12px;font-size:14px}
+.panel .sheetBody{overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;padding:10px 12px 12px;display:flex;flex-direction:column;gap:8px}
+.panel .sheetBody h3{display:none}
+.panel.min .sheetBody{display:none}
+.panel .why{font-size:11px;color:#ffb3a8}
 .panel.hidden{display:none}
 .panel h3{margin:0;font-size:17px;color:#ffd678}
 .panel .row{display:flex;align-items:center;gap:8px;font-size:14px}
