@@ -197,7 +197,7 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
 #news{position:fixed;left:16px;bottom:56px;display:flex;flex-direction:column;gap:6px;z-index:12;pointer-events:none}
 #news div{padding:6px 12px;border-radius:10px;background:rgba(10,14,22,.7);color:#fff3cf;font-size:14px;animation:newsIn 6s forwards}
 @keyframes newsIn{0%{opacity:0;transform:translateX(-20px)}8%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
-#forgeCv{position:fixed;inset:0;width:100%;height:100%;z-index:18;display:none}
+#forgeCv{position:fixed;inset:0;width:100%;height:100%;display:none}   /* 不設 z-index：HUD（面板、提示、✕）在它上面，點得到 */
 #forgeCv.on{display:block}
 
 /* 回村箭頭（藍） */
@@ -206,5 +206,25 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
 #homeArrow i{position:absolute;left:-14px;top:-14px;width:28px;height:28px;background:radial-gradient(circle,#e6f6ff 0 22%,#5cc8ff 40%,rgba(92,200,255,0) 70%);clip-path:polygon(50% 0,100% 100%,50% 74%,0 100%);filter:drop-shadow(0 0 6px #5cc8ff)}
 #homeArrow span{position:absolute;left:-90px;top:18px;width:180px;text-align:center;font-size:13px;color:#cfeeff;text-shadow:0 1px 3px #000}
 
-#sound{position:fixed;right:16px;bottom:56px;z-index:12;cursor:pointer;background:rgba(10,14,22,.8);color:#ffe7a8}
+#sound{pointer-events:auto;position:fixed;right:16px;bottom:56px;z-index:12;cursor:pointer;background:rgba(10,14,22,.8);color:#ffe7a8}
 #sound.hidden{display:none}
+
+/* 電腦的站點面板、鍛造的關閉鈕：疊在鍛造畫面上面 */
+#toast,#bigHit,#news{z-index:30}
+#forgeX{pointer-events:auto;position:fixed;right:18px;top:18px;z-index:31;display:none;padding:10px 16px;border-radius:12px;border:1px solid #ffd678;background:rgba(20,14,8,.85);color:#ffe7a8;font-size:15px;cursor:pointer}
+#forgeX.on{display:block}
+#pcPanel{pointer-events:auto;position:fixed;right:18px;bottom:70px;width:340px;max-height:62vh;overflow:auto;z-index:31;padding:12px;border-radius:14px;background:rgba(18,24,36,.94);border:1px solid #ffd678;color:#f2ecdf;display:flex;flex-direction:column;gap:8px;font-size:14px}
+#pcPanel.hidden{display:none}
+#pcPanel h3{margin:0;font-size:16px;color:#ffd678}
+#pcPanel .row{display:flex;align-items:center;gap:6px}
+#pcPanel .row .nm{flex:1}
+#pcPanel .fine{margin:0;font-size:12px;color:#aab6cc}
+#pcPanel button{background:#2a3550;color:#fff;border:0;border-radius:9px;padding:8px 10px;font-size:13px;cursor:pointer}
+#pcPanel button.go{background:#b8862b;color:#1b1406;font-weight:700}
+#pcPanel button:disabled{opacity:.4;cursor:default}
+#pcPanel button.danger{background:#3a1d1d;color:#ffb3a8}
+#pcPanel button.danger.sure{background:#b8352b;color:#fff}
+#pcPanel button.hold.pressed{background:#3d6b80}
+#guide.min #steps{display:none}
+
+body.forging #guide,body.forging #arrow,body.forging #homeArrow,body.forging #cross,body.forging #hint,body.forging #station,body.forging #prog{display:none}

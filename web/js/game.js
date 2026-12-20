@@ -45,7 +45,7 @@
     if (Math.abs(P.tv) > 1e-4) { const d = P.tv * dt; P.yaw -= d; aim.base -= d; aim.yawT -= d; lookBase.yaw = P.yaw; lookTarget = null; }
     const fwd = new T.Vector3(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)), right = new T.Vector3(-fwd.z, 0, fwd.x);
     const k = P.keys, mv = new T.Vector3();
-    mv.addScaledVector(fwd, (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + P.move).addScaledVector(right, (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0) + P.strafe);
+    if (!P.lock) mv.addScaledVector(fwd, (k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0) + P.move).addScaledVector(right, (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0) + P.strafe);   // 鍛造中按鍵拿去鍛造，人不動
     if (mv.lengthSq() > 1) mv.normalize();
     // 走路：速度有加減速（約 0.25 秒到全速、0.15 秒停下），不會一頓一頓
     const sp = 4.2; P.hv = P.hv || new T.Vector3(); const want = mv.multiplyScalar(sp), acc = want.lengthSq() > P.hv.lengthSq() ? 16 : 26;
@@ -432,6 +432,7 @@
         setTimeout(() => { if (vr.contactAt < t0 && !fui.step) { sfx('woosh'); toast(vr.reach ? '揮空了：鎬尖沒碰到，對準一點' : '揮空了：鎬尖搆不到岩壁，再走近一步', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); } }, 420); }
       else if (startSwing(kind, dir, s)) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
+    else if (m.t === 'move' && fui.step) { ctl.stickX = +m.x || 0; ctl.stickY = +m.y || 0; }   // 鍛造中：搖桿拿來控制鍛造（沒陀螺儀時）
     else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.turn = c(m.x); P.strafe = 0; /* 搖桿左右＝轉向，不橫移 */ } else { P.move = c(m.f); P.strafe = 0; } }
     else if (m.t === 'turn' && isFinite(m.dx)) { lookTarget = null; P.yaw -= Math.max(-30, Math.min(30, m.dx)) * Math.PI / 180; P.pitch = 0; lookBase.yaw = P.yaw; }   // 只轉左右，不抬頭低頭
     else if (m.t === 'recenter') { lookTarget = null; P.pitch = 0; lookBase.yaw = P.yaw; lookBase.pitch = 0; aim.base = aim.yawT = P.yaw; aim.pitchT = 0; aim.q.identity(); aim.tq.identity(); toast('視角歸零', 0x3ef2d0); }
@@ -448,9 +449,19 @@
   // ---- 鍵盤滑鼠 ----
   $('kb').onclick = () => { tut.kb = true; $('pair').classList.add('hidden'); $('c').requestPointerLock && $('c').requestPointerLock(); };
   $('c').addEventListener('click', () => { if (document.pointerLockElement !== $('c') && $('pair').classList.contains('hidden') && !padOn) $('c').requestPointerLock && $('c').requestPointerLock(); });
-  addEventListener('keydown', e => { P.keys[e.code] = true; if (e.code === 'KeyP') $('pair').classList.toggle('hidden'); });
+  addEventListener('keydown', e => { P.keys[e.code] = true; if (e.code === 'KeyP') $('pair').classList.toggle('hidden');
+    if (e.repeat) return;
+    if (e.code === 'Escape') { if (fui.step) act({a:'pause'}); else if (panelOpen) act({a:'close'}); }
+    // E：在站點旁邊時，滑鼠被鎖住（在轉視角）就先放開滑鼠讓你點面板；已經放開就開關面板
+    if (e.code === 'KeyE' && station.kind && !fui.step) { if (document.pointerLockElement && panelOpen) document.exitPointerLock(); else { panelOpen = !panelOpen; if (panelOpen && document.pointerLockElement) document.exitPointerLock(); } renderPCPanel(); tellPhone(); }
+    if (e.code === 'KeyH' && !fui.step) { P.pos.set(0, 0.05, 6); P.hv && P.hv.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; eyeY = null; toast('回到村子：右邊收購站賣礦、左邊鍛造坊打鎬', 0x3ef2d0); tut.home = true; }
+    if (e.code === 'Space' && fui.step === 'hammer') { e.preventDefault(); forgeGesture({s:0.65}); }
+    if (e.code === 'KeyG') $('guide').classList.toggle('min'); });
   addEventListener('keyup', e => { P.keys[e.code] = false; });
   addEventListener('mousemove', e => { if (document.pointerLockElement === $('c')) { P.yaw -= e.movementX * 0.0022; P.pitch = Math.max(-1.3, Math.min(1.3, P.pitch - e.movementY * 0.0022)); } });
+  addEventListener('mousemove', e => { if (fui.step) ctl.mouse = Math.max(-1, Math.min(1, (e.clientX / innerWidth - 0.5) * 2.4)); });
+  addEventListener('mousedown', e => { if (fui.step && e.target === $('forgeCv')) { ctl.mouseDown = true; if (fui.step === 'hammer') forgeGesture({s:0.65}); } });
+  addEventListener('mouseup', () => { ctl.mouseDown = false; });
   addEventListener('mousedown', e => { if (document.pointerLockElement !== $('c')) return; if (startSwing(e.button === 2 ? 'jab' : 'swing', 'down', 0.75)) sfx('woosh'); });
   addEventListener('contextmenu', e => e.preventDefault());
 
@@ -562,7 +573,7 @@
     else if (m.t === 'ack') { WI.n = m.n; WI.applied = Math.max(WI.applied, m.n); WI.mined = m.mined || WI.mined; renderWorld();
       if (m.me) setMe(m.me);
       if (m.dust && phoneLive() && !dust) startDust(m.dust.t, m.dust.id); }
-    else if (m.t === 'players') { WI.players = m.n; renderWorld(); }
+    else if (m.t === 'players') { if (m.n > WI.players) { lastPos = ''; posT = 0; posBeat = 0; } WI.players = m.n; renderWorld(); }   // 有人新進來：馬上報一次位置，他才看得到你
   }, st => { if (st !== 'open') { WI.players = 0; WI.conn = false; renderWorld(); } });
   // 連不到伺服器（例如只開靜態檔）：5 秒後用本機固定的種子單機玩，挖掘不會保存
   setTimeout(() => { if (W) return; let s = +localStorage.getItem('offline-seed'); if (!s) { s = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) || 1; localStorage.setItem('offline-seed', s); } WI.seed = s; boot(s); }, 5000);
@@ -593,16 +604,16 @@
     if (Grotto.setPick && (!ME || ME.pick.tier !== me.pick.tier || ME.pick.q !== me.pick.q)) { Grotto.setPick(body, {tier:me.pick.tier, q:me.pick.q || 0}); findTip(); }
     ME = me;
     for (let t = 1; t <= 4; t++) bag[t] = me.ore[t]; renderBag();
-    $('gold').textContent = me.gold; $('frag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pickName').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
+    setTimeout(renderPCPanel); $('gold').textContent = me.gold; $('frag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pickName').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
     tellPhone();
   }
-  function tellPhone() { net && padOn && net.send({t:'me', me:ME, rules:RULES, station:station.kind, forge:fui.step, region:REGION}); }
+  function tellPhone() { net && padOn && net.send({t:'me', me:ME, rules:RULES, station:panelOpen || fui.step ? station.kind : null, forge:fui.step, region:REGION}); }   // 面板關掉（離開／Esc）時手機也收起來
   function news(txt) { const d = document.createElement('div'); d.textContent = txt; $('news').appendChild(d); setTimeout(() => d.remove(), 6200); }
 
   // ---- 站點：大廳裡的收購站和鍛造坊（暫用簡單模型，正式模型由 3D 美術做，見 docs/art-style/town-brief.md）----
   const STATIONS = [
-    {kind:'sell', name:'收購站', x:-4, z:10.5, color:0xd9a441, tip:'在手機上選要賣的礦'},
-    {kind:'forge', name:'鍛造坊', x:4, z:10.5, color:0xff7a3d, tip:'在手機上選鋼胚，開始鍛造'},
+    {kind:'sell', name:'收購站', x:-4, z:10.5, color:0xd9a441, tip:'在手機或下方面板選要賣的礦'},
+    {kind:'forge', name:'鍛造坊', x:4, z:10.5, color:0xff7a3d, tip:'在手機或下方面板選鋼胚，開始鍛造'},
   ];
   function groundAt(x, z) { for (let y = 4; y > -12; y -= 0.05) if (W.sample(x, y, z) > 0.02) return y; return 0; }
   function label(txt, color) { const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d'); g.font = '700 34px system-ui'; g.textAlign = 'center'; g.fillStyle = 'rgba(12,16,24,.75)'; g.fillRect(0, 6, 256, 52); g.fillStyle = color; g.fillText(txt, 128, 44);
@@ -630,34 +641,58 @@
       scene.add(g); st.g = g; st.beacon = beacon(st.x, y, st.z, st.color);
     }
   }
-  const station = {kind:null};
+  const station = {kind:null}; let panelOpen = true;
+  // 電腦這邊也有一樣的站點面板（滑鼠點），沒手機、手機沒陀螺儀都能交易、鍛造；E 開關、Esc 關
+  function renderPCPanel() {
+    const el = $('pcPanel'); if (!el) return;
+    const m = {me:ME, rules:RULES, station:station.kind, forge:fui.step, region:null};
+    const h = station.kind && (panelOpen || fui.step) ? Panel.html(m, phoneLive() ? 'gyro' : padOn ? 'stick' : 'pc') : '';
+    if (h !== el._h) { el._h = h; el.innerHTML = h; } el.classList.toggle('hidden', !h);
+  }
+  Panel.bind($('pcPanel'), m => act(m));
+  $('forgeX').onclick = () => act({a:'pause'});
   function stepStations(dt) {
     let near = null;
     for (const st of STATIONS) { if (!st.g) continue; if (st.fire) st.fire.scale.setScalar(1 + Math.sin(clock * 9) * 0.08); if (st.light) st.light.intensity = 1.4 + Math.sin(clock * 13) * 0.25;
       if (Math.hypot(P.pos.x - st.x, P.pos.z - st.z) < 2.6 && Math.abs(P.pos.y - st.y) < 2) near = st; }
     const kind = near ? near.kind : null;
-    if (kind !== station.kind) { station.kind = kind; const el = $('station');
-      if (near) { el.innerHTML = `${near.name}<small>${near.tip}</small>`; el.classList.remove('hidden'); } else el.classList.add('hidden');
+    if (kind !== station.kind) { station.kind = kind; panelOpen = true; const el = $('station');
+      if (near) { el.innerHTML = `${near.name}<small>${near.tip}・鍵盤：按 E 用滑鼠點面板</small>`; el.classList.remove('hidden'); } else el.classList.add('hidden');
       if (!near && fui.step) toast('離開鍛造坊：鍛造先暫停，回來可以繼續', 0xffb347), closeForge();
-      tellPhone(); }
+      tellPhone(); renderPCPanel(); }
   }
 
   // ---- 手機面板的動作 → 世界伺服器 ----
   function act(m) {
+    // 不用連線也能做的：關面板、暫停鍛造、錘一下、按住淬火
+    if (m.a === 'close') { panelOpen = false; renderPCPanel(); tellPhone(); return; }
+    if (m.a === 'pause') { if (fui.step) { closeForge(); toast('鍛造暫停：回到鍛造坊按「繼續鍛造」', 0xffb347); } return; }
+    if (m.a === 'hammer') { if (fui.step === 'hammer') forgeGesture({s:0.65}); return; }
+    if (m.a === 'holdOn' || m.a === 'holdOff') { ctl.holdBtn = m.a === 'holdOn'; return; }
     if (!WI.online) { toast('連不到世界伺服器，現在不能交易', 0xff7a4a); return; }
     if (m.a === 'sell' && station.kind === 'sell') worldNet.send({t:'sell', ore:m.ore, n:m.n});
     else if (station.kind !== 'forge') toast('要站在鍛造坊旁邊', 0xffb347);
     else if (m.a === 'forgeStart') worldNet.send({t:'forge', a:'start', mat:m.mat});
     else if (m.a === 'forgeResume' && ME && ME.forge) openForge(ME.forge.step);
-    else if (m.a === 'quench' && fui.step === 'hammer') { fui.begin('quench'); fq0 = aim.tq.clone(); tellPhone(); }
+    else if (m.a === 'quench' && fui.step === 'hammer') { fui.begin('quench'); fq0 = aim.tq.clone(); tellPhone(); renderPCPanel(); }
     else if (m.a === 'abort') { worldNet.send({t:'forge', a:'abort'}); }
   }
 
   // ---- 鍛造：大螢幕疊層（web/js/forgeui.js），結果由伺服器擲骰 ----
-  const fui = (window.ForgeScene || ForgeUI).make($('forgeCv'));   // 美術接口：web/js/forge3d.js 定義 ForgeScene（同樣的介面）就用 3D 鍛造畫面 let fq0 = new T.Quaternion();
-  function openForge(step) { const f = ME && ME.forge; fui.begin(step, step === 'hammer' && f ? {q:f.q, fail:f.fail} : {}); fq0 = aim.tq.clone(); P.move = P.turn = 0; tellPhone(); }
-  function closeForge() { fui.close(); tellPhone(); }
-  function forgeRel() { const r = fq0.clone().invert().multiply(aim.tq), e = new T.Euler().setFromQuaternion(r, 'YXZ'); return {yaw:e.y, pitch:e.x, roll:e.z}; }
+  // 美術接口：web/js/forge3d.js 定義 ForgeScene（同樣的介面）就用 3D 鍛造畫面
+  const fui = (window.ForgeScene || ForgeUI).make($('forgeCv')); let fq0 = new T.Quaternion();
+  function openForge(step) { const f = ME && ME.forge; fui.begin(step, step === 'hammer' && f ? {q:f.q, fail:f.fail} : {}); fq0 = aim.tq.clone(); P.move = P.turn = 0; ctl.steer = ctl.press = 0; $('forgeX').classList.add('on'); document.body.classList.add('forging'); if (document.pointerLockElement) document.exitPointerLock(); tellPhone(); renderPCPanel(); }
+  function closeForge() { fui.close(); $('forgeX').classList.remove('on'); document.body.classList.remove('forging'); ctl.steer = ctl.press = 0; ctl.holdBtn = false; tellPhone(); renderPCPanel(); }
+  // 鍛造的輸入：手機有陀螺儀就用手機姿態；沒有（手機沒陀螺儀、或用鍵盤滑鼠）就用搖桿／按鍵／滑鼠合成同樣的轉動
+  const ctl = {steer:0, press:0, holdBtn:false, mouse:null, mouseDown:false};
+  function forgeRel() {
+    if (phoneLive()) { const r = fq0.clone().invert().multiply(aim.tq), e = new T.Euler().setFromQuaternion(r, 'YXZ'); return {yaw:e.y, pitch:e.x, roll:e.z}; }
+    const k = P.keys, key = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
+    const steerT = key || (ctl.mouse != null ? ctl.mouse : 0) || ctl.stickX || 0, pressT = Math.max(k.KeyW || k.ArrowUp || ctl.mouseDown ? 1 : 0, Math.max(0, ctl.stickY || 0));
+    ctl.steer += (steerT - ctl.steer) * 0.18; ctl.press += (pressT - ctl.press) * 0.25;
+    const hold = ctl.holdBtn || k.Space || ctl.mouseDown;
+    return {yaw:-ctl.steer * 0.45, pitch:fui.step === 'quench' ? (hold ? -1.3 : 0) : -ctl.press * 0.5, roll:-ctl.steer * 0.55};
+  }
   function stepForge(dt) {
     if (!fui.step) { grindSound(0); return; }
     fui.input({rel:forgeRel()});
@@ -712,11 +747,11 @@
       o.sw = Math.max(0, o.sw - dt * 3); o.arm.rotation.x = -Math.sin(o.sw * Math.PI) * 1.4;
     }
   }
-  let posT = 0, lastPos = '', mySwing = 0;
+  let posT = 0, lastPos = '', mySwing = 0, posBeat = 0;
   function sendPos(dt) {
     if (!WI.online || (posT -= dt) > 0) return; posT = 0.15;
     const k = [P.pos.x, P.pos.y, P.pos.z, P.yaw].map(v => v.toFixed(2)).join() + (mySwing ? 's' : '');
-    if (k === lastPos && Math.random() > 0.05) return; lastPos = k;
+    posBeat -= 0.15; if (k === lastPos && posBeat > 0) return; lastPos = k; posBeat = 2;   // 站著不動也每 2 秒報一次
     worldNet.send({t:'pos', x:P.pos.x, y:P.pos.y, z:P.pos.z, yaw:P.yaw, sw:mySwing, tier:stats().tier}); mySwing = 0;
   }
 
@@ -729,7 +764,7 @@
     if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
     // 頓幀：命中瞬間世界幾乎停住一下（鏡頭照樣震），打到硬東西的「卡」感
     const sdt = hitStop > 0 ? dt * 0.06 : dt; hitStop = Math.max(0, hitStop - dt);
-    if (fui.step) { P.move = P.turn = 0; } else stepAim(dt);   // 鍛造時畫面不動，手機的轉動都拿去鍛造
+    P.lock = !!fui.step; if (fui.step) { P.move = P.turn = 0; } else stepAim(dt);   // 鍛造時畫面不動，手機的轉動都拿去鍛造
     physics(sdt); W.stream(P.pos, 2);
     stepStations(dt); stepForge(dt); stepOthers(dt); sendPos(dt); stepHomeArrow();
     // 腳步聲：走過約 0.75 m 一步，速度越快越大聲

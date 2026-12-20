@@ -32,7 +32,7 @@ export const validPid = s => typeof s === 'string' && /^[a-z0-9]{10,32}$/.test(s
 // 給客戶端看的玩家資料（不含鍛造的內部亂數狀態）
 export function view(p) {
   const f = p.forge && {mat:p.forge.mat, step:p.forge.step, cut:p.forge.cut, edge:p.forge.edge, q:p.forge.q, attrs:p.forge.attrs, spent:p.forge.spent, fail:failChance(p.forge, 0.6)};
-  return {pid:p.pid, name:p.name, gold:p.gold, frag:p.frag, ore:p.ore, pick:p.pick, forge:f, dust:p.dust && {id:p.dust.id, t:p.dust.t}, stats:pickStats(p.pick)};
+  return {pid:p.pid, name:p.name, gold:p.gold, frag:p.frag, ore:p.ore, pick:p.pick, forge:f, sold:p.sold, forged:p.forged, exploded:p.exploded, dust:p.dust && {id:p.dust.id, t:p.dust.t}, stats:pickStats(p.pick)};
 }
 
 // 礦鎬能力：客戶端用來算裂痕、範圍、掉礦（伺服器也用同一份算掉礦）

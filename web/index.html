@@ -10,6 +10,7 @@
 <body>
 <canvas id="c"></canvas>
 <canvas id="forgeCv"></canvas>
+<button id="forgeX" title="Esc">✕ 暫停離開（Esc）</button>
 <div id="hud">
   <div id="tl"><div class="depth" id="depth">深度 0 m</div><div class="title">深層礦脈</div><div class="sub" id="sub">用手機對著螢幕揮鎬</div></div>
   <div id="tr"><div id="world" class="chip">連線到世界…</div><div id="link" class="chip">手機未連線</div><div id="wallet"><b id="gold">0</b> 金幣<span id="frag"></span><em id="pickName">鐵鎬</em></div><div id="bag"></div><div id="region" class="chip hidden"></div></div>
@@ -21,6 +22,7 @@
   <div id="hitflash"></div><div id="bigHit"></div><div id="prog"></div>
   <div id="dust" class="hidden"><b>拿起手機吹氣，把礦上的岩灰吹掉</b><span>吹乾淨多拿一顆</span><div class="bar"><i id="dustBar"></i></div></div>
   <div id="station" class="hidden"></div>
+  <div id="pcPanel" class="hidden"></div>
   <div id="news"></div>
   <div id="sound" class="chip">🔊 在這個畫面點一下，電腦才會有聲音</div>
   <div id="hint">手機＝手上的鎬：走到岩壁前一步，鎬尖碰到才挖得動・準星＝劈下去會碰到的地方（金色＝礦）・搖桿走路・歸零回正</div>
@@ -45,6 +47,7 @@
 <script src="js/world.js"></script>
 <script src="js/forgeui.js"></script>
 <script src="js/forge3d.js"></script>
+<script src="js/panel.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>
