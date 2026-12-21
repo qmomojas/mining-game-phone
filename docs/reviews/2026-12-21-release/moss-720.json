@@ -1,0 +1,44 @@
+{
+  "hall": {
+    "seed": 10,
+    "width": 1280,
+    "height": 720,
+    "frames": 22,
+    "ms": 5133,
+    "fps": 4.29,
+    "p95ms": 416.6,
+    "worstMs": 466.6,
+    "peakTriangles": 39662,
+    "peakCalls": 41,
+    "triangles": 39660,
+    "calls": 40
+  },
+  "cut": {
+    "seed": 10,
+    "width": 964,
+    "height": 720,
+    "frames": 28,
+    "ms": 5017,
+    "fps": 5.58,
+    "p95ms": 333.3,
+    "worstMs": 333.4,
+    "peakTriangles": 8368,
+    "peakCalls": 6,
+    "triangles": 8368,
+    "calls": 6
+  },
+  "peers": {
+    "seed": 10,
+    "width": 1280,
+    "height": 720,
+    "frames": 10,
+    "ms": 2083,
+    "fps": 4.8,
+    "p95ms": 483.3,
+    "worstMs": 483.3,
+    "peakTriangles": 45454,
+    "peakCalls": 53,
+    "triangles": 45453,
+    "calls": 52
+  }
+}
