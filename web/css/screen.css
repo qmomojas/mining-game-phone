@@ -455,7 +455,7 @@ body.forging:has(#pcPanel:not(.hidden)) {
   --rail:clamp(222px, 25vw, 316px);
   --tray:0px;
 }
-/* #c 由 three.js 寫入內聯尺寸，切換時也須一併讓出操作區。 */
+/* 3D 畫布和操作提示必須同時讓出面板的空間。 */
 body.forging :is(#c, #forgeCv) {
   width:calc(100% - var(--rail, 0px)) !important;
   height:calc(100% - var(--tray, 0px)) !important;
@@ -533,3 +533,5 @@ body.forging #forgeX.on {
   #news div { animation:none; }
   #hud > * { transition:none; }
 }
+
+#world.retry, #region:not(.hidden) { pointer-events:auto; cursor:pointer; color:var(--gold); }

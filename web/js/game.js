@@ -567,6 +567,7 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) { resetKeys(); stopMotion(); } });
   addEventListener('keydown', e => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    if (e.code === 'KeyR' && W && !WI.online) { location.reload(); return; }
     if (e.code === 'KeyP') { showPair(!menuOpen()); return; }
     if (menuOpen()) {
       if (e.code === 'Escape') { tut.kb = true; showPair(false); }
@@ -684,7 +685,8 @@
   // ---- 全服共用的世界：種子＋挖掘紀錄（見 docs/protocol.md「世界」）----
   const WORLD_ID = ((new URLSearchParams(location.search).get('world')) || 'w1').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'w1';
   const WI = {online:false, conn:false, seed:0, n:0, mined:[0, 0, 0, 0, 0], players:0, applied:0};
-  let digs, recent, ready = false;
+  let digs, recent, ready = false, firstFailure = false, retryAvailable = false;
+  const startedAt = performance.now();
   const pending = [];
   function boot(seed) {
     W = MineWorld.makeWorld(scene, {seed});
@@ -720,7 +722,13 @@
     if (m.t === 'world') {
       const seed = m.seed >>> 0;
       if (W && WI.online && seed !== WI.seed) { location.reload(); return; }   // 世界被換掉了
-      if (W && !WI.online) { location.reload(); return; }                        // 先前離線用了本機種子：改連正式世界
+      if (W && !WI.online) {
+        // 勿在單機試玩途中強制重載，也避免慢速握手反覆載入網頁。
+        retryAvailable = true;
+        worldNet.close();
+        renderWorld();
+        return;
+      }
       if (!digs) {
         let store;
         try { store = window.sessionStorage; } catch {}
@@ -757,20 +765,42 @@
     if (st === 'open') return;
     WI.players = 0; WI.conn = false;
     ready = false; recent = null; pending.length = 0; digs?.pause();
+    if (!W) {
+      firstFailure = true;
+      WI.online = false;
+      digs = null;
+      if (performance.now() - startedAt >= 5000) offlineTrial();
+    }
     for (const id of others.keys()) removeMiner(id);
     forgeRequest = null;
     if (fui.step) { closeForge(); toast('連線中斷，重新連線後可在鍛造坊繼續', 0xffb347); }
     renderWorld(); renderPCPanel(); tellPhone();
   });
-  // 連不到伺服器（例如只開靜態檔）：5 秒後用本機固定的種子單機玩，挖掘不會保存
-  setTimeout(() => { if (W || WI.online) return; let s = +local.getItem('offline-seed'); if (!s) { s = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) || 1; local.setItem('offline-seed', s); } WI.seed = s; boot(s); }, 5000);
+  function offlineTrial() {
+    if (W) return;
+    let seed = +local.getItem('offline-seed') >>> 0;
+    if (!seed) {
+      seed = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
+      local.setItem('offline-seed', seed);
+    }
+    WI.online = false; WI.seed = seed;
+    boot(seed);
+  }
+  // 只在初次握手確實失敗時提供單機試玩。單純慢速連線仍等候世界紀錄。
+  setTimeout(() => { if (firstFailure && !WI.online && !worldNet.alive) offlineTrial(); }, 5000);
+  setTimeout(() => {
+    if (W) return;
+    worldNet.close();
+    offlineTrial();
+  }, 45000);
+  $('world').onclick = () => { if (W && !WI.online) location.reload(); };
   // 斷線時挖的先排隊，連回來再送（不然自己這邊挖了、伺服器和別人那邊沒有，礦坑會對不起來）
   function shareCarve(c, R, pw, ry) {
     if (!WI.online) return;
     digs.add({x:c.x, y:c.y, z:c.z, R, pw, ry});
     renderWorld();
   }
-  function showRegion(next) { const el = $('region'); el.textContent = `新礦區「${next}」開放了・手機上可以前往`; el.classList.remove('hidden'); REGION = next; tellPhone(); }
+  function showRegion(next) { const el = $('region'); el.textContent = `新礦區「${next}」已開放・點此前往`; el.classList.remove('hidden'); REGION = next; tellPhone(); }
   let REGION = null;
   function goRegion() {
     if (!REGION) return;
@@ -783,9 +813,10 @@
     const el = $('world'); if (!el) return;
     const total = WI.mined.slice(1).reduce((a, b) => a + b, 0);
     el.textContent = WI.online && WI.conn === false ? '和世界伺服器斷線了，重新連線中…（挖的會先記著）' : WI.online ? `世界 ${WORLD_ID}・線上 ${WI.players} 台・全服 ${WI.n} 鎬・已挖出 ${Math.floor(total / 2)} 塊礦` : (W ? '單機（連不到世界伺服器，挖掘不會保存）' : '連線到世界…');
+    if (W && !WI.online) el.textContent = retryAvailable ? '單機試玩・按 R 回到線上（試玩不存檔）' : '單機試玩・進度不保存・R 重試';
     if (digs?.length) el.textContent += `・待同步 ${digs.length}`;
     if (WI.online && !WI.conn && !W) el.textContent = '載入礦區紀錄…';
-    el.className = 'chip' + (WI.conn ? ' ok' : '');
+    el.className = 'chip' + (WI.conn ? ' ok' : W && !WI.online ? ' retry' : '');
   }
   renderWorld();
 

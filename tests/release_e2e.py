@@ -255,6 +255,43 @@ def offline_dig(screen):
     print("PASS offline mining, tab restore and server replay", flush=True)
 
 
+def interrupted_start(browser, origin):
+    # Deliver a seed but drop the socket before ready/me. Even after reconnect
+    # attempts, the user must have a playable local scene and a way to retry.
+    page = browser.new_page(viewport={"width": 740, "height": 480}, device_scale_factor=.4)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+
+    page.add_init_script("""{
+      const WS = window.WebSocket;
+      window.WebSocket = class {
+        constructor(url) {
+          if (!url.includes('/world?')) return new WS(url);
+          this.readyState = 0;
+          setTimeout(() => {
+            this.readyState = 1;
+            this.onopen();
+            this.onmessage({data:JSON.stringify({t:'world',seed:10,n:0})});
+            this.readyState = 3;
+            this.onclose({code:1011});
+          }, 30);
+        }
+        send() {}
+        close() { this.readyState = 3; }
+      };
+    }""")
+    page.goto(origin + "/?world=partial")
+    page.locator("#kb").click()
+    page.wait_for_function(
+        "window.__game && __game.W && !__game.WI.online && __game.stats.triangles > 0",
+        timeout=45000,
+    )
+    expect(page.locator("#world")).to_contain_text("單機試玩")
+    assert not errors, errors
+    page.close()
+    print("PASS interrupted initial world handshake", flush=True)
+
+
 def run(browser, url):
     errors = []
 
@@ -323,6 +360,7 @@ if __name__ == "__main__":
             args=["--enable-unsafe-swiftshader", "--use-angle=swiftshader"],
         )
         try:
+            interrupted_start(chromium, origin)
             run(chromium, origin)
         finally:
             chromium.close()
