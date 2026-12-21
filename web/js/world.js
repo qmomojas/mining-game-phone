@@ -306,7 +306,29 @@
     function blobsNear(x, z, r) { const out = [], n = Math.ceil(r / CW) + 1, cx = Math.floor(x / CW), cz = Math.floor(z / CW);
       for (let b = -n; b <= n; b++) for (let a = -n; a <= n; a++) for (const bl of blobsOf(cx + a, cz + b)) if ((bl.x - x) * (bl.x - x) + (bl.z - z) * (bl.z - z) < r * r) out.push(bl);
       return out; }
-    return {seed:SEED, sample, carve, replay, restore, raycast, stream, oreProx, blobsNear, ORE, meshes:list, worms, HALL, RMAX, C, YB, get loaded() { return store.size; }};
+    // 探勘只讀目前仍有密度的礦格。礦團中心可能在空氣、腳下或先前挖開的坑裡。
+    function oreTarget(b, feet) {
+      const r = b.rad + .25, reach = Math.ceil(r / C);
+      const ii = Math.round(b.x / C), jj = Math.round((b.y - YB) / C), kk = Math.round(b.z / C);
+      let count = 0, best = Infinity, point;
+      for (let k = kk - reach; k <= kk + reach; k++) for (let i = ii - reach; i <= ii + reach; i++) {
+        const dx = i*C - b.x, dz = k*C - b.z;
+        if (dx*dx + dz*dz > r*r) continue;
+        const cx = Math.floor(i / CH), cz = Math.floor(k / CH);
+        const s = chunk(cx, cz);
+        for (let j = Math.max(1, jj - reach); j <= Math.min(NY-1, jj + reach); j++) {
+          const y = YB + j*C, dy = (y - b.y)*1.2;
+          if (y < feet - .43 || y > feet + 2.85 || dx*dx + dy*dy + dz*dz > r*r) continue;
+          const n = li(i - cx*CH, j, k - cz*CH);
+          if (s.m[n] !== b.t || s.d[n] <= 0) continue;
+          count++;
+          const score = dx*dx + dz*dz + dy*dy*.3 + (y - feet - 1.2)**2*.6;
+          if (score < best) { best = score; point = {x:i*C, y, z:k*C}; }
+        }
+      }
+      return count ? {count, point} : null;
+    }
+    return {seed:SEED, oreTarget, sample, carve, replay, restore, raycast, stream, oreProx, blobsNear, ORE, meshes:list, worms, HALL, RMAX, C, YB, get loaded() { return store.size; }};
   }
   root.MineWorld = {makeWorld, ORE, noise3, hash};
 })(globalThis);

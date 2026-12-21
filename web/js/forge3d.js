@@ -61,12 +61,16 @@
       view = null;
     function begin(step, info = {}) {
       const previous = st;
-      st = { step, t: 0, info, done: false };
+      const quick = info.pace === 'quick';
+      st = { step, t: 0, info, quick, done: false };
       if (step === 'cut')
-        Object.assign(st, { dur: 11, dev: 0, devSum: 0, n: 0, notch: 0, trail: [], jit: 0, jv: 0 });
+        Object.assign(st, {
+          dur: quick ? 5 : 11, dev: 0, devSum: 0, n: 0, notch: 0, trail: [], jit: 0, jv: 0,
+          drift: quick ? Math.random() * Math.PI * 2 : 0,
+        });
       if (step === 'edge')
         Object.assign(st, {
-          dur: 24,
+          dur: quick ? 7 : 24,
           seg: new Array(12).fill(0),
           heat: 0,
           cracks: 0,
@@ -109,7 +113,7 @@
         wobble = wobble * 0.8 + w;
         rel = r.rel;
       }
-      if (r.gesture && st && st.step === 'hammer' && !st.wait) {
+      if (r.gesture && st && st.step === 'hammer' && !st.wait && !st.boom) {
         const ph = st.phase,
           timing = 1 - clamp(Math.min(ph, 1 - ph) / 0.22, 0, 1),
           s = r.gesture.s ?? 0.7,
@@ -145,10 +149,16 @@
         const prog = clamp(st.t / st.dur, 0, 1),
           s = prog * PROFILE.L,
           p = at(s);
-        st.jv += (Math.random() - 0.5) * 0.35 * dt;
-        st.jv *= 0.96;
-        st.jit = clamp(st.jit + st.jv, -0.03, 0.03); // 砂輪抖動
-        st.dev = clamp(-rel.roll * 0.12 + st.jit, -0.09, 0.09); // 往右傾＝往外
+        if (st.quick) {
+          // 每次切割只抽一次起始相位。兩段平滑偏移讓玩家能預判和修正，避免低幀率時砂輪亂跳。
+          st.jit = 0.027 * Math.sin(st.t * 2.4 + st.drift) + 0.006 * Math.sin(st.t * 5.2);
+          st.dev = clamp(st.jit - rel.roll * 0.068, -0.09, 0.09);
+        } else {
+          st.jv += (Math.random() - 0.5) * 0.35 * dt;
+          st.jv *= 0.96;
+          st.jit = clamp(st.jit + st.jv, -0.03, 0.03);
+          st.dev = clamp(-rel.roll * 0.12 + st.jit, -0.09, 0.09);
+        }
         const cx = p.x + p.nx * st.dev,
           cy = p.y + p.ny * st.dev;
         st.trail.push([cx, cy, st.dev]);
@@ -163,13 +173,16 @@
           ev = { step: 'cut', acc: +acc.toFixed(3), notch: st.notch > 0.25 };
         }
       } else if (st.step === 'edge') {
-        st.pos = clamp(0.5 - rel.yaw * 1.1, 0, 1);
-        st.press = clamp(-rel.pitch / 0.5, 0, 1);
+        // 純觸控搖桿共用半徑，斜推也要能同時抵達刃尖和磨出火花。
+        st.pos = clamp(0.5 - rel.yaw * (st.quick ? 1.5 : 1.1), 0, 1);
+        st.press = clamp(-rel.pitch / (st.quick ? 0.36 : 0.5), 0, 1);
         const i = Math.min(11, Math.floor(st.pos * 12));
         if (st.press > 0.05 && st.t < st.dur) {
-          st.seg[i] = Math.min(1.8, st.seg[i] + st.press * dt * 0.9);
+          // 快速模式每段約 0.29 秒磨完。兩次 2 秒的掃磨，中間抬起 1 秒散熱。
+          st.seg[i] = Math.min(1.8, st.seg[i] + st.press * dt * (st.quick ? 3.4 : 0.9));
         }
-        st.heat = clamp(st.heat + (st.press * 0.55 - 0.32) * dt, 0, 1.2);
+        const warming = st.quick ? st.press * 0.85 - 0.5 : st.press * 0.55 - 0.32;
+        st.heat = clamp(st.heat + warming * dt, 0, 1.2);
         if (st.heat >= 1 && !st.over) {
           st.over = true;
           st.cracks++;
@@ -188,8 +201,11 @@
         if (!st.wait && !st.boom) st.phase = (st.phase + dt / st.period) % 1;
         if (st.boom) st.boom += dt;
       } else if (st.step === 'quench') {
-        const down = rel.pitch < -0.9 || Math.abs(rel.roll) > 2.2,
-          steady = wobble < 0.06;
+        const down = rel.pitch < -0.9 || Math.abs(rel.roll) > 2.2;
+        // 入水動作本身不算晃動，按住一秒就能完成；入水後仍需拿穩。
+        if (st.quick && down && !st.dipped) wobble = 0;
+        st.dipped = down;
+        const steady = wobble < 0.06;
         st.still = down && steady ? st.still + dt : Math.max(0, st.still - dt * 2);
         if (st.still >= 1 && !st.done) {
           st.done = true;
@@ -948,7 +964,11 @@
       if (st.step === 'hammer' && !st.boom && !st.wait) {
         const near = Math.min(st.phase, 1 - st.phase) < 0.12;
         ring(x, y, 25, '#fff6c999', 1.5);
-        ring(x, y, 25 + 133 * (1 - st.phase), near ? '#fff6be' : '#ffedb597', near ? 4 : 2);
+        // 收攏時機涵蓋週期交界兩側。命中後短暫回彈，避免亮起時光圈突然跳到最遠處。
+        const opening = st.phase < 0.12 ? st.phase :
+          st.phase < 0.28 ? lerp(0.12, 1, (st.phase - 0.12) / 0.16) : (1 - st.phase) / 0.72;
+        if (near) glow(x, y, 58, '#ffda7599');
+        ring(x, y, 25 + 133 * opening, near ? '#fff6be' : '#ffedb597', near ? 4 : 2);
         for (const s of [-1, 1]) diamond(x + s * 25 * U, y, 4, '#ffcf78');
       }
       if (st.boom && st.boom < 1.58) sparks(x, y, st.boom - 1, true);
@@ -978,19 +998,20 @@
       }
     }
     const steps = {
-      cut: [0, '切割輪廓', '左右傾斜手機，讓火花貼著白線走'],
-      edge: [1, '開刃研磨', '左右轉動手機移動砂輪，向前壓磨刃，抬起降溫'],
-      hammer: [2, '錘擊附魔', '光圈合攏時揮下，或在手機上選擇淬火'],
-      quench: [3, '淬火定型', '將手機頂端朝下插入水中，拿穩一秒'],
+      cut: [0, '切割輪廓', '左右微傾，讓菱形保持在中央'],
+      edge: [1, '開刃研磨', '向前壓，左右掃過刀刃，抬起散熱'],
+      hammer: [2, '錘擊附魔', '光圈合攏時小幅揮動，或直接淬火'],
+      quench: [3, '淬火定型', '手機頂端朝下，拿穩一秒'],
     };
     const hints = {
-      pc: ['移動滑鼠或按 A / D，沿白線切割', '左右移動砂輪，按住滑鼠或 W 研磨，放開降溫', '光圈合攏時點擊或按空白鍵，完成後選擇淬火', '按住滑鼠或空白鍵一秒，讓刀身入水'],
-      stick: ['左右推搖桿，沿白線切割', '左右推移砂輪，向上推研磨，放開降溫', '光圈合攏時按錘擊，完成後選擇淬火', '按住入水一秒，讓刀身冷卻'],
+      touch: ['左右拖曳，讓菱形保持在中央', '按住左右拖曳磨刃，放開降溫', '光圈合攏時輕點，或直接淬火', '按住畫面一秒淬火'],
+      pc: ['微移滑鼠或輕點 A / D，讓菱形保持在中央', '按住左鍵或 W，左右掃過刀刃，放開散熱', '光圈合攏時點擊或按空白鍵，也可直接淬火', '按住滑鼠或空白鍵一秒，讓刀身入水'],
+      stick: ['左右輕推搖桿，讓菱形保持在中央', '搖桿向上推，左右掃過刀刃，放開散熱', '光圈合攏時按錘擊，也可直接淬火', '按住入水一秒，讓刀身冷卻'],
     };
     function text(s, x, y, px, color, align = 'center', strong = false) {
       g.font =
         (strong ? '700 ' : '500 ') +
-        px * U +
+        Math.max(px * U, Math.min(12, W * 0.032)) +
         'px ' +
         (strong ? '"Noto Serif CJK TC", serif' : 'system-ui,sans-serif');
       g.textAlign = align;
@@ -1005,6 +1026,42 @@
       line(x, y, x + w, y, '#d6dce84d', 6);
       line(x, y, x + w * saturate(v), y, fill, 6);
       for (const k of [0, 1]) diamond(x + w * k, y, 5, '#ffe5ae');
+    }
+    // 進度和下一個操作留在工具下方，玩家不必在砂輪和側欄之間來回找數字。
+    function cutGuide(st, y, cold) {
+      const offset = st.dev / 0.09;
+      const span = U * 245, center = W / 2;
+      const correct = Math.abs(st.dev) < 0.014;
+      const label = correct ? '沿線切割' : offset > 0 ? '←  往左微調' : '往右微調  →';
+      const color = correct ? cold : st.dev < -0.035 ? '#ff835f' : '#ffdc94';
+      text(label, center, y - 19 * U, 19, color, 'center', true);
+      line(center - span, y, center + span, y, '#b4ac9980', 5);
+      const good = span * (0.014 / 0.09);
+      line(center - good, y, center + good, y, cold, 7);
+      for (const sign of [-1, 1]) {
+        const x = center + sign * good;
+        line(x, y - U * 8, x, y + U * 8, cold, 2);
+      }
+      diamond(center + span * offset, y, 13, '#1b1b25');
+      diamond(center + span * offset, y, 9, color);
+    }
+    function edgeGuide(st, y, cold) {
+      const w = 490 * U, x = (W - w) / 2, dx = w / st.seg.length;
+      let cov = 0;
+      for (let i = 0; i < st.seg.length; i++) {
+        const v = st.seg[i], lo = x + i * dx + 4 * U, hi = x + (i + 1) * dx - 4 * U;
+        cov += saturate(v);
+        line(lo, y, hi, y, '#d6dce84d', 6);
+        if (v > 0) line(lo, y, lo + (hi - lo) * saturate(v), y,
+          v > 1.4 ? '#ff8a5a' : v >= 1 ? cold : '#ffdc94', 6);
+      }
+      diamond(x + st.pos * w, y, 10, '#1b1b25');
+      diamond(x + st.pos * w, y, 7, '#fff6de');
+      const at = Math.min(11, Math.floor(st.pos * 12));
+      const label = st.heat > 0.78 ? '先停一下，等刀刃降溫' :
+        st.press <= 0.05 ? '磨亮整排刀刃' : st.seg[at] >= 1 ? '這段已磨亮，換一段' : '均勻掃過刀刃';
+      text(label, x, y - 16 * U, 17, '#fff1cc', 'left');
+      text(Math.round(cov * 100 / 12) + '%', x + w, y - 16 * U, 18, cold, 'right');
     }
     function hud(st, wobble, down) {
       const [idx, title, gyroTip] = steps[st.step];
@@ -1032,22 +1089,33 @@
       );
       text(st.boom ? '鋼胚碎裂' : st.wait ? '等待錘擊結果…' : tip, center, top + 82 * U, 18, '#fff0d6');
       const y = H - 47 * U;
-      if (idx === 0)
+      if (idx < 2) {
+        const left = Math.max(0, st.dur - st.t);
+        const x = W - 57 * U, cy = top + 18 * U;
+        ring(x, cy, 28, '#ffffff33', 3);
+        g.beginPath();
+        g.arc(x, cy, 28 * U, -TAU / 4, TAU * (left / st.dur - 0.25));
+        g.strokeStyle = left > 1.5 ? gold : '#ff936a';
+        g.stroke();
+        text(Math.ceil(left) + 's', x, cy + 7 * U, 19, '#fff7de', 'center', true);
+      }
+      if (idx === 0) {
+        cutGuide(st, y - 57 * U, cold);
         meter(
           y,
-          st.notch > 0.25 ? '切得太深，留下缺口' : '切割精準度',
+          st.notch > 0.25 ? '留下缺口，繼續沿線切割' : '切割精準度',
           st.n ? saturate(1 - st.devSum / st.n / 0.07) : 1,
           gold,
         );
+      }
       if (idx === 1) {
-        const thin = st.seg.filter((v) => v > 1.4).length;
-        const cov = st.seg.reduce((a, v) => a + Math.min(1, v), 0) / 12;
-        meter(y - 52 * U, '研磨完成度' + (thin ? '　磨薄 ' + thin + ' 段' : ''), cov, cold);
+        edgeGuide(st, y - 54 * U, cold);
+        const stop = document.body.dataset.controls === 'gyro' ? '抬起散熱' : '放開散熱';
         meter(
           y,
-          (st.heat > 0.8 ? '過熱，抬起手機！' : '刃口溫度') + (st.cracks ? '　裂痕 ' + st.cracks : ''),
+          (st.heat > 0.78 ? stop : '刃口溫度') + (st.cracks ? '　裂痕 ' + st.cracks : ''),
           st.heat,
-          st.heat > 0.8 ? '#ff7040' : '#ffb45c',
+          st.heat > 0.78 ? '#ff7040' : '#ffb45c',
           false,
         );
       }
@@ -1057,15 +1125,22 @@
             '下一錘爆炸機率約 ' +
               Math.round(st.fail * 100) +
               '%' +
-              (st.cost ? '　消耗 ' + st.cost.gold + ' 金幣與 1 顆礦' : ''),
+              (st.cost ? '　消耗 ' + st.cost.gold + ' 金幣與 ' + st.cost.ore + ' 顆礦' : ''),
             center,
             y,
             19,
             gold,
           );
-        if (st.attr) text(st.attr + ' +1', center, y - 35 * U, 22, cold, 'center', true);
+        if (st.glow > 0 && st.attr) {
+          const hit = st.lastPrec > 0.8 ? '精準一擊' : '錘擊成功';
+          text(hit + '　' + st.attr + ' +1', center, y - 38 * U, 24, cold, 'center', true);
+        } else if (!st.wait) {
+          const near = Math.min(st.phase, 1 - st.phase) < 0.12;
+          text(near ? '現在錘擊' : '等待光圈合攏', center, y - 38 * U, 22,
+            near ? '#fff2a0' : '#d5d5d5', 'center', true);
+        }
       }
-      if (idx === 3) meter(y, down ? (wobble < 0.06 ? '保持穩定' : '放穩手機') : '等待入水', st.still, cold);
+      if (idx === 3) meter(y, down ? (wobble < 0.06 ? '保持穩定' : '刀刃入水') : '等待入水', saturate(st.still), cold);
     }
     function frame(st, dt, rel, wobble) {
       const width = cv.clientWidth || innerWidth, height = cv.clientHeight || innerHeight;

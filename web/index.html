@@ -8,6 +8,9 @@
 <title>脈衝鎬・深層礦脈</title>
 <link rel="stylesheet" href="css/screen.css">
 <link rel="stylesheet" href="css/pairing.css">
+<link rel="stylesheet" href="css/workshop.css">
+<link rel="stylesheet" href="css/trail.css">
+<link rel="stylesheet" href="css/solo-touch.css">
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -19,7 +22,15 @@
   <div id="cross"></div>
   <div id="arrow"><i></i><span>礦的閃光</span></div>
   <div id="homeArrow" class="arrow2"><i></i><span>村子</span></div>
-  <div id="guide"><div class="gt">怎麼挖礦</div><ol id="steps"></ol></div>
+  <section id="guide" aria-label="礦工目標">
+    <div class="trailHead"><svg viewBox="0 0 40 42" width="34" height="38" aria-hidden="true"><path fill="currentColor" d="M19 2 32 16 22 39 8 31 6 11Z" opacity=".22"/><path fill="none" stroke="currentColor" stroke-width="1.7" d="M19 2 32 16 22 39 8 31 6 11ZM19 2 16 16 22 39M6 11 16 16 32 16"/><path fill="#fff8d4" d="m31 2 1.7 6L39 10l-6.3 1.4L31 18l-1.6-6.6L23 10l6.4-2Z"/></svg>
+      <div><small id="chapter"></small><strong id="objective"></strong></div></div>
+    <div id="trailBar"><i></i></div>
+    <span id="progressText"></span>
+    <button id="lead" type="button"><kbd>F</kbd> <span>找礦</span></button>
+  </section>
+  <div id="focusPrompt"></div>
+  <div id="haul" role="status"></div>
   <div id="toast" role="status"></div>
   <div id="hitflash"></div><div id="bigHit"></div><div id="prog"></div>
   <div id="dust" class="hidden"><b>用手機吹氣或擦掉礦上的岩灰</b><span>吹乾淨多拿一顆</span><div class="bar"><i id="dustBar"></i></div></div>
@@ -66,14 +77,20 @@
       握緊手機，和人及螢幕保持距離。
     </p>
     <div class="or">或</div>
+    <div class="launch">
+    <button type="button" id="depart">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="1.4"/><path fill="currentColor" d="M24 7 19 19 7 25 13 13ZM16 13 13 16 16 19 19 16Z" fill-rule="evenodd"/></svg>
+      <span>帶我去挖礦</span>
+    </button>
     <button id="kb" type="button" aria-describedby="keys">
       <svg aria-hidden="true" viewBox="0 0 30 20">
         <rect x="1" y="1" width="28" height="18" rx="3"/>
         <path d="M5 6h1m4 0h1m4 0h1m4 0h1m4 0h.1M5 10h1m4 0h1m4 0h1m4 0h1m4 0h.1M9 14h12"/>
       </svg>
-      用鍵盤滑鼠玩
+      自由探索
     </button>
-    <p id="keys"><span><kbd>WASD</kbd> 走路</span><span>滑鼠轉向</span><span>左鍵揮鎬</span><span>右鍵鑿岩</span></p>
+    </div>
+    <p id="keys"><span><kbd>WASD</kbd> 走路</span><span>滑鼠轉向</span><span>按住左鍵挖礦</span><span>F 帶路</span></p>
   </div>
   <p id="pairStatus" role="status">連線中…</p>
   <nav class="modes" aria-label="礦坑風格">
@@ -109,6 +126,8 @@
 <script src="js/forge3d.js"></script>
 <script src="js/panel.js"></script>
 <script src="js/dig-queue.js"></script>
+<script src="js/trail.js"></script>
+<script src="js/solo-touch.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

@@ -154,42 +154,6 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
   #bag span { gap:.25em; }
   #hint { bottom:5px; }
 }
-/* 八段教學只顯示目前的目標。 */
-#guide {
-  position:absolute;
-  left:var(--margin);
-  top:clamp(120px, 16vh, 196px);
-  width:clamp(224px, 21vw, 338px);
-  box-sizing:border-box;
-  padding:.75em 1.4em .95em 1em;
-  border-left:2px solid var(--gold);
-  background:linear-gradient(100deg, #102c2de8 15%, #112525bc 86%, transparent);
-  font-size:clamp(13px, .91vw, 17px);
-}
-#guide.min, #guide:not(:has(.now)) { display:none; }
-#guide .gt { font-size:.93em; color:var(--gold); font-weight:700; letter-spacing:.14em; }
-#steps {
-  margin:.55em 0 0;
-  padding:0;
-  list-style:none;
-  display:grid;
-  grid-template-columns:repeat(8, 1fr);
-  gap:.65em .3em;
-}
-#steps li { display:contents; }
-#steps li::before {
-  content:"";
-  grid-row:1;
-  height:3px;
-  background:#e3ecdd47;
-  transform:skew(-24deg);
-}
-#steps .done::before { background:#86debf; }
-#steps .now::before { background:#ffcf72; }
-#steps span { display:none; }
-#steps .now span { display:block; grid-column:1/-1; grid-row:2; }
-#steps b { color:var(--gold); }
-
 /* 礦脈（琥珀）及回村（藍色）的方向交由遊戲投影。 */
 #arrow, #homeArrow {
   position:absolute;

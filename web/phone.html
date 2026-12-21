@@ -7,6 +7,7 @@
 <link rel="icon" href="data:,">
 <title>脈衝鎬・手機搖桿</title>
 <link rel="stylesheet" href="css/phone.css">
+<link rel="stylesheet" href="css/workshop.css">
 </head>
 <body>
 <main id="start" class="screen">
@@ -25,7 +26,7 @@
     </svg>
     <h1>脈衝鎬</h1>
     <p class="lead">連上電腦，把手機變成礦鎬</p>
-    <label class="field">房間碼 <input id="code" required maxlength="8" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next"></label>
+    <label class="field">房間碼 <input id="code" required maxlength="8" placeholder="ABCDEF" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next"></label>
     <label class="field">礦工名字 <small>選填，其他玩家看得到</small>
       <input id="pname" maxlength="12" placeholder="輸入暱稱" autocomplete="nickname" spellcheck="false" enterkeyhint="go">
     </label>
@@ -43,6 +44,14 @@
   </header>
   <div id="wallet"><span><b id="pGold">0</b> 金幣</span><span id="pFrag"></span><em id="pPick">鐵鎬</em></div>
   <div class="feedback">
+    <div id="trail">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <path fill="currentColor" d="M12 1 20 9 12 23 4 9Z"/>
+        <path d="M4 9H20M12 1 9 9 12 23 15 9Z" stroke="#19453e" fill="none" stroke-width="1.3"/>
+      </svg>
+      <span id="trailText">跟著金色閃光找礦</span>
+      <b id="trailDistance"></b>
+    </div>
     <div id="flash" role="status"><b id="flashBig">握緊手機</b><span id="flashSmall">螢幕朝向自己，手機直立後按歸零</span></div>
     <div id="power" class="power"><i></i></div>
     <p id="motionWarn" class="warn hidden" role="status"></p>
@@ -54,8 +63,22 @@
     </div>
   </div>
   <div class="actions">
+    <button id="guideOre">
+      <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true">
+        <circle cx="14" cy="14" r="12" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path fill="currentColor" d="M21 7 16 16 7 21 12 12Z"/>
+        <circle cx="14" cy="14" r="1.6" fill="#1c403d"/>
+      </svg>
+      <span id="guideLabel">找礦</span>
+    </button>
+    <button id="tapDig" class="primary">
+      <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
+        <path d="M4 27 19 12" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+        <path fill="currentColor" d="M4 3Q16 2 23 9L25 9 25 11Q31 18 29 29L22 17 15 10Z"/>
+      </svg>
+      <span>揮鎬<small id="digHint">按住連挖</small></span>
+    </button>
     <button id="zero">歸零</button>
-    <button id="tapDig" class="primary">揮鎬</button>
     <button id="home">按住 1 秒回村</button>
   </div>
   <div id="panel" class="panel hidden"></div>

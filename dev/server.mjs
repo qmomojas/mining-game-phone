@@ -227,7 +227,9 @@ server.on('upgrade', (req, socket, head) => {
     origin = new URL('http://' + req.headers.host).origin;
     u = new URL(req.url, origin);
   } catch { return reject('400 Bad Request'); }
-  if (!allowOrigin(req.headers.origin, origin)) return reject('403 Forbidden');
+  const preview = process.env.CODEX_PREVIEW_HOST;
+  if (!allowOrigin(req.headers.origin, origin) &&
+      !(preview && req.headers.origin === 'https://' + preview)) return reject('403 Forbidden');
   const key = req.headers['sec-websocket-key'];
   if (req.headers.upgrade?.toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' ||
       !key || Buffer.from(key, 'base64').length !== 16) return reject('400 Bad Request');
@@ -252,4 +254,4 @@ server.on('upgrade', (req, socket, head) => {
   socket.on('data', chunk => me.feed(chunk, h.msg));
   if (head.length) me.feed(head, h.msg);
 });
-server.listen(PORT, () => console.log(`dev server http://localhost:${server.address().port}`));
+server.listen(PORT, process.env.CODEX_PREVIEW_HOST ? '0.0.0.0' : undefined, () => console.log(`dev server http://localhost:${server.address().port}`));

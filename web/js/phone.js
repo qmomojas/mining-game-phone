@@ -1,6 +1,6 @@
 // 手機搖桿：讀動作感測 → 辨識手勢 → 用 WebSocket 傳給電腦螢幕。
-// 送出：look（瞄準方向）、move（按住前進/後退）、g（手勢）、rec（錄到的原始感測，調手感用）
-// 收到：hit（挖到東西 → 震動＋提示）、peer（螢幕在不在）
+// 送出：q（瞄準方向）、move（搖桿）、g（手勢或點按）、act（帶路、連挖、站點）、rec（感測記錄）
+// 收到：hit（震動＋提示）、trail（目標）、prox（距離）、me（站點）、peer（配對）
 (() => {
   const $ = id => document.getElementById(id);
   const qs = new URLSearchParams(location.search);
@@ -58,7 +58,7 @@
     $('motionWarn').classList.toggle('hidden', manual || !warned || (motionSeen && gotOrient));
     $('motionWarn').textContent = !window.isSecureContext ? '動作感測需要 HTTPS，現在可用觸控。'
       : !gotOrient ? '未收到方向感測，可用搖桿和揮鎬按鈕。' : '未收到揮動感測，請按「揮鎬」。';
-    if (touch) flash('觸控模式', '上下移動，左右轉身，靠近岩壁按揮鎬');
+    if (touch) flash('觸控模式', '點「找礦」帶路，按住揮鎬就能連挖');
     else if (!gotOrient) flash('握緊手機', '螢幕朝向自己，手機直立後按歸零');
   }
 
@@ -85,6 +85,10 @@
     dustEnd(false);
     stopRec(false);
     setProximity(-1);
+    setTrail({});
+    clearTimeout(powerTimer);
+    $('power').classList.remove('on');
+    flash('等待螢幕', '重新連線後就能繼續');
     ST = null;
     $('pGold').textContent = '0'; $('pFrag').textContent = ''; $('pPick').textContent = '鐵鎬';
     $('panel').className = 'panel hidden';
@@ -125,19 +129,39 @@
     if (m.t === 'hello' || (m.t === 'peer' && m.role === 'screen')) {
       paired = !!(m.t === 'hello' ? m.peer : m.on);
       if (!paired) clearScreen();
-      else if (playerName) net.send({t:'name', name:playerName});
+      else {
+        if (playerName) net.send({t:'name', name:playerName});
+        if (gotOrient) flash('握緊手機', '手機直立後按歸零，或用手指按住揮鎬');
+        else senseStatus();
+      }
       setConn(paired ? '已連上螢幕' : '等待電腦螢幕…', paired ? 'ok' : '');
     }
+    if (m.t === 'trail') setTrail(m);
     if (m.t === 'hit' && m.miss) { flash('揮空了', '走近岩壁，螢幕準星變亮再揮'); Feel.play('miss'); return; }
     if (m.t === 'hit') {
       const ore = Number.isInteger(m.ore) && ORE[m.ore];
       const strength = Number.isFinite(m.s) ? Math.max(0, Math.min(1, m.s)) : 0.7;
-      const count = Number.isSafeInteger(m.n) ? m.n : 1, total = Number.isSafeInteger(m.total) ? m.total : '';
-      flash(ore ? `${ore} +${count}` : (m.hard ? '太硬了！' : '碎石'), ore ? `背包 ${ore} ${total}` : (m.near ? '碎石帶著光…附近有礦' : ''), !!ore);
-      Feel.play('swing', strength); Feel.buzz(Math.round(20 + 60 * strength));   // 碰到岩面的那一下
-      if (ore) { Feel.play('ore', m.ore); Feel.buzz([30, 40, 60, 40, 90]); }
-      else if (Number.isFinite(m.prog)) { Feel.play('crack', m.prog); Feel.buzz([15, 25, 15]); flash(`裂開 ${Math.round(m.prog * 100)}%`, strength < 0.45 ? '劈快一點，一下裂更多' : `再一下！`, false); }
-      else if (m.hard) { Feel.play('hard'); Feel.buzz(80); } else Feel.play('rubble');
+      const count = Number.isSafeInteger(m.n) ? m.n : 1;
+      // 命中時才震動。裂痕越深，第二下脈衝越長，破礦則改成三拍。
+      lastTick = performance.now();
+      Feel.play('swing', strength);
+      if (ore) {
+        // hit 到達時伺服器還沒結算背包，等下一筆 me 再補上正確的總數。
+        flash(`${ore} +${count}`, '沿著閃光繼續挖', true);
+        oreHint = m.ore;
+        meter(1, true);
+        Feel.play('ore', m.ore); Feel.buzz([30, 40, 60, 40, 90]);
+      } else if (Number.isFinite(m.prog)) {
+        const progress = Math.max(0, Math.min(1, m.prog));
+        flash(`裂開 ${Math.round(progress * 100)}%`, progress >= 1 ? '礦脈露出來了' : '對準裂痕，繼續挖');
+        meter(progress, true);
+        Feel.play('crack', progress); Feel.buzz([15, 25, 15 + Math.round(35 * progress)]);
+      } else if (m.hard) {
+        flash('岩壁太硬', '換個位置再試'); Feel.play('hard'); Feel.buzz(80);
+      } else {
+        flash('碎石', m.near ? '碎石帶著光，附近有礦' : '找找岩壁上的金色閃光');
+        Feel.play('rubble'); Feel.buzz(Math.round(20 + 60 * strength));
+      }
     }
     if (m.t === 'prox' && Number.isFinite(m.d)) setProximity(m.d);
     if (m.t === 'tap') { Feel.play('hard'); Feel.buzz(25); }
@@ -214,18 +238,70 @@
       $('mAcc').style.setProperty('--v', Math.min(100, accMax / 40 * 100) + '%'); $('vAcc').textContent = accMax.toFixed(0);
       $('mGyro').style.setProperty('--v', Math.min(100, gyroMax / 900 * 100) + '%'); $('vGyro').textContent = gyroMax.toFixed(0);
     }
+    if (digPointer !== null) { sendLook(now); return; }
     if (ev && ev.type === 'weak') { flash('輕輕揮動', '握緊手機，用手腕向下揮，注意周圍距離'); net && net.send({t:'weak'}); }
     else if (ev) {
       net && net.send({t:'g', type:ev.type, dir:ev.dir, s:+ev.strength.toFixed(2)});
       Feel.play('whoosh', ev.strength);   // VR：揮的時候只有破風聲；鎬尖真的碰到岩面，電腦回 hit 才響、才震
       flash(ev.strength > 0.85 ? '重擊！' : ev.strength > 0.45 ? '揮鎬！' : '輕敲', `力道 ${Math.round(ev.strength * 100)}%` + (ev.strength < 0.45 ? '・保持小幅度' : ''));
-      $('power').style.setProperty('--v', Math.round(ev.strength * 100) + '%'); $('power').classList.remove('on'); void $('power').offsetWidth; $('power').classList.add('on'); clearTimeout(window.__pwT); window.__pwT = setTimeout(() => $('power').classList.remove('on'), 900);
+      meter(ev.strength);
       $('last').textContent = `${ev.type}/${ev.dir}・加速度峰值 ${ev.peakAcc}・角速度峰值 ${ev.peakGyro}`;
     }
     sendLook(now);
   }
-  let flashT = null;
-  function flash(big, small, ore) { const f = $('flash'); $('flashBig').textContent = big; $('flashSmall').textContent = small || ''; f.classList.add('pop'); f.classList.toggle('ore', !!ore); clearTimeout(flashT); flashT = setTimeout(() => f.classList.remove('pop'), 220); }
+  let powerTimer;
+  function meter(value, cracking = false) {
+    const power = $('power');
+    power.style.setProperty('--v', Math.round(value * 100) + '%');
+    power.classList.toggle('cracking', cracking);
+    power.classList.add('on');
+    clearTimeout(powerTimer);
+    powerTimer = setTimeout(() => power.classList.remove('on'), cracking ? 2300 : 850);
+  }
+
+  let guideAction = '找礦', showOreDistance = true;
+  function atDestination() {
+    return (ST?.station === 'sell' && guideAction === '去賣礦') ||
+      (ST?.station === 'forge' && guideAction === '去鍛造');
+  }
+  function sheetGuide() {
+    const button = $('sheetGuide');
+    if (!button) return;
+    button.classList.toggle('hidden', !ST?.station || !!ST.forge || atDestination());
+    button.textContent = guideAction;
+  }
+  function setTrail(m) {
+    const label = ['找礦','去賣礦','去鍛造','停止帶路'].includes(m.action) ? m.action : '找礦';
+    const guiding = label === '停止帶路', wasGuiding = guideAction === '停止帶路';
+    // 升級材料齊了，停止續按，避免下一個心跳又開始揮鎬。
+    if (label !== guideAction && !guiding && label !== '找礦') endDig();
+    guideAction = label;
+    if (!guiding) showOreDistance = label === '找礦';
+    $('guideLabel').textContent = label;
+    $('guideOre').classList.toggle('guiding', guiding);
+    $('trailText').textContent = typeof m.text === 'string' && m.text ? m.text.slice(0, 50) : '跟著金色閃光找礦';
+    $('pad').classList.toggle('near', !!m.near && showOreDistance);
+    sheetGuide();
+    setProximity(prox);
+    if (guiding && !wasGuiding) {
+      $('power').classList.remove('on');
+      flash('帶路中', '推搖桿就能自己走');
+    } else if (wasGuiding && !guiding) {
+      if (m.near && showOreDistance) flash('靠近礦脈了', '瞄準閃光，按住「揮鎬」連挖');
+      else flash('已停止帶路', `按「${label}」繼續`);
+    }
+  }
+  let flashT = null, oreHint = 0;
+  function flash(big, small, ore) {
+    oreHint = 0;
+    const f = $('flash');
+    $('flashBig').textContent = big;
+    $('flashSmall').textContent = small || '';
+    f.classList.add('pop');
+    f.classList.toggle('ore', !!ore);
+    clearTimeout(flashT);
+    flashT = setTimeout(() => f.classList.remove('pop'), 220);
+  }
 
   // ---- 圓形搖桿：上下＝前進後退、左右＝轉向；放開自動回中 ----
   const stick = $('stick'), knob = $('knob');
@@ -278,11 +354,60 @@
     if (!paired) flash('等待螢幕', '請確認電腦上的房間碼，或點右上角換房');
     return paired;
   }
-  $('tapDig').onclick = () => {
-    Feel.unlock();
-    if (!hasScreen() || !net?.send({t:'g', type:'swing', dir:'down', s:0.8})) return;
-    flash('揮鎬！', '準星亮起時瞄準岩壁');
+  function guideOre() {
+    if (!hasScreen()) return;
+    if (atDestination() && panel.classList.contains('min')) return panel.querySelector('[data-sheet]').click();
+    releaseControls();
+    act({a:'guideOre'});
+  }
+  $('guideOre').onclick = guideOre;
+
+  // 短按只發一次揮鎬。按住連挖由螢幕跟著鎬的回彈節奏觸發，手機只送續按訊號。
+  const dig = $('tapDig');
+  let digPointer = null, digging = false, digTimer;
+  function tapDig() {
+    if (!hasScreen() || !net?.send({t:'g', type:'swing', dir:'down', s:0.8, tap:true})) return;
     Feel.play('whoosh', 0.8);
+  }
+  function endDig(e) {
+    if (digPointer === null || (e && e.pointerId !== digPointer)) return;
+    clearTimeout(digTimer);
+    digPointer = null;
+    dig.classList.remove('pressed');
+    $('digHint').textContent = '按住連挖';
+    if (digging) net?.send({t:'act', a:'mineOff'});
+    else if (e?.type === 'pointerup') tapDig();
+    digging = false;
+  }
+  function holdDig() {
+    if (!paired || document.hidden || dust || ST?.forge || digPointer === null) return endDig();
+    if (!net?.send({t:'act',a:'mineOn'})) return endDig();
+    if (!digging) {
+      digging = true;
+      $('digHint').textContent = '放開停止';
+      Feel.play('whoosh', 0.8);
+    }
+    digTimer = setTimeout(holdDig, 350);
+  }
+  dig.addEventListener('pointerdown', e => {
+    if (digPointer !== null || e.button !== 0 || !hasScreen() || dust || ST?.forge) return;
+    e.preventDefault();
+    Feel.unlock();
+    digPointer = e.pointerId;
+    dig.setPointerCapture(e.pointerId);
+    dig.classList.add('pressed');
+    digTimer = setTimeout(holdDig, 160);
+  });
+  dig.addEventListener('pointermove', e => {
+    if (e.pointerId !== digPointer) return;
+    const r = dig.getBoundingClientRect(), margin = 12;
+    if (e.clientX < r.left - margin || e.clientX > r.right + margin ||
+        e.clientY < r.top - margin || e.clientY > r.bottom + margin) endDig(e);
+  });
+  for (const event of ['pointerup','pointercancel','lostpointercapture']) dig.addEventListener(event, endDig);
+  dig.onclick = e => {
+    // 鍵盤和輔助工具的 click 不經過指標事件。
+    if (!e.detail && !e.pointerType && !ST?.forge && !dust) { Feel.unlock(); tapDig(); }
   };
 
   // ---- 錢包和站點面板：收購站賣礦、鍛造坊選材／淬火／放棄、新礦區 ----
@@ -300,6 +425,9 @@
     if (typeof me?.pick?.name !== 'string' || !Number.isFinite(me.stats?.power) || !Number.isSafeInteger(me.gold) || !Number.isSafeInteger(me.frag)) return;
     $('pGold').textContent = me.gold; $('pFrag').textContent = me.frag ? `碎片 ${me.frag}` : '';
     $('pPick').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
+    if (oreHint && Number.isSafeInteger(me.ore?.[oreHint])) {
+      $('flashSmall').textContent = `背包已有 ${me.ore[oreHint]} 顆${ORE[oreHint]}`;
+    }
     const h = Panel.html(m, gotOrient ? 'gyro' : 'stick');
     const changed = m.station !== ST?.station || m.forge !== ST?.forge;
     ST = m;
@@ -313,7 +441,8 @@
       const scroll = changed ? 0 : panel.querySelector('.sheetBody')?.scrollTop || 0;
       const title = (/<h3>(.*?)<\/h3>/.exec(h) || [])[1] || '新礦區';
       panel._h = h;
-      panel.innerHTML = h ? `<div class="sheetHead"><b>${title}</b><button data-sheet="1">${panel.classList.contains('min') ? '▲ 打開' : '▼ 收起'}</button></div><div class="sheetBody">${h}</div>` : '';
+      panel.innerHTML = h ? `<div class="sheetHead"><b>${title}</b><button id="sheetGuide" class="go"></button><button data-sheet="1">${panel.classList.contains('min') ? '▲ 打開' : '▼ 收起'}</button></div><div class="sheetBody">${h}</div>` : '';
+      sheetGuide();
       if (h) panel.querySelector('.sheetBody').scrollTop = scroll;
     }
     panel.classList.toggle('hidden', !h);
@@ -323,6 +452,7 @@
     $('pad').classList.toggle('sheetOpen', !!h && !panel.classList.contains('min'));
   }
   panel.addEventListener('click', e => {
+    if (e.target.id === 'sheetGuide') return guideOre();
     const b = e.target.closest('button[data-sheet]');
     if (!b) return;
     releaseControls();
@@ -343,6 +473,7 @@
   home.addEventListener('pointerdown', e => {
     if (homePointer !== null || e.button !== 0 || !hasScreen()) return;
     e.preventDefault();
+    endDig();
     homePointer = e.pointerId;
     home.classList.add('hold');
     homeTimer = setTimeout(() => {
@@ -358,18 +489,19 @@
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) cancelHome(e);
   });
   for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) home.addEventListener(event, cancelHome);
-  function releaseControls() { releaseStick(); cancelHome(); releaseHold(); }
+  function releaseControls() { releaseStick(); endDig(); cancelHome(); releaseHold(); }
 
   // ---- 靠近礦：像蓋格計數器，越近滴得越快（Android 會跟著輕震）----
   let prox = -1, lastTick = 0, proxTimer = null;
   function setProximity(distance) {
     prox = distance;
-    if (!(prox > 0 && prox < 3.5)) {
+    $('trailDistance').textContent = distance >= 0 && showOreDistance ? `${distance.toFixed(1)} m` : '';
+    if (!showOreDistance || !(prox > 0 && prox < 3.5)) {
       clearInterval(proxTimer); proxTimer = null;
     } else if (proxTimer === null) {
       proxTimer = setInterval(() => {
         const now = performance.now();
-        if (document.hidden || dust || now - lastTick <= 140 + prox * 260) return;
+        if (document.hidden || dust || digging || ST?.station || now - lastTick <= 140 + prox * 260) return;
         lastTick = now; Feel.play('tick', 1 - prox / 3.5); Feel.buzz(8);
       }, 40);
     }
