@@ -1,5 +1,5 @@
 #!/bin/sh
-# From the repo root, rebuild the same-origin scripts used by web/index.html.
+# From the repo root, rebuild the same-origin scripts used by web/index.html and web/mine.html.
 set -eu
 dir=$(mktemp -d)
 mkdir "$dir/three" "$dir/qr"
@@ -10,6 +10,8 @@ mkdir -p web/vendor
 cp "$dir/three/build/three.min.js" web/vendor/three-r128.min.js
 lib="$dir/three/examples/js"
 npm exec --yes --package=terser@5.39.0 -- terser \
-  "$lib/objects/MarchingCubes.js" "$dir/qr/qrcode.js" \
+  "$lib/objects/MarchingCubes.js" \
   -o web/vendor/screen-addons.min.js
+npm exec --yes --package=terser@5.39.0 -- terser \
+  "$dir/qr/qrcode.js" -o web/vendor/qrcode.min.js
 sed '/three.js authors/a Copyright (c) 2009 Kazuhiko Arase (qrcode-generator 1.4.4)' "$dir/three/LICENSE" >web/vendor/LICENSE.txt

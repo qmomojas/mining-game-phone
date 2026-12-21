@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b2025">
+<link rel="icon" href="data:,">
+<title>脈衝鎬・深層礦脈</title>
+<link rel="stylesheet" href="css/screen.css">
+<link rel="stylesheet" href="css/pairing.css">
+<link rel="stylesheet" href="css/workshop.css">
+<link rel="stylesheet" href="css/trail.css">
+<link rel="stylesheet" href="css/solo-touch.css">
+<script src="vendor/qrcode.min.js"></script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="forgeCv"></canvas>
+<button id="forgeX" title="Esc">✕ 暫停離開（Esc）</button>
+<div id="hud">
+  <div id="tl"><div class="depth" id="depth">深度 0 m</div><div class="title">深層礦脈</div><div class="sub" id="sub">用手機對著螢幕揮鎬</div></div>
+  <div id="tr"><div id="world" class="chip" role="status">連線到世界…</div><button id="link" type="button" class="chip" title="手機配對（P）">手機未連線</button><div id="wallet"><b id="gold">0</b> 金幣<span id="frag"></span><em id="pickName">鐵鎬</em></div><div id="bag"></div><div id="region" class="chip hidden"></div></div>
+  <div id="cross"></div>
+  <div id="arrow"><i></i><span>礦的閃光</span></div>
+  <div id="homeArrow" class="arrow2"><i></i><span>村子</span></div>
+  <section id="guide" aria-label="礦工目標">
+    <div class="trailHead"><svg viewBox="0 0 40 42" width="34" height="38" aria-hidden="true"><path fill="currentColor" d="M19 2 32 16 22 39 8 31 6 11Z" opacity=".22"/><path fill="none" stroke="currentColor" stroke-width="1.7" d="M19 2 32 16 22 39 8 31 6 11ZM19 2 16 16 22 39M6 11 16 16 32 16"/><path fill="#fff8d4" d="m31 2 1.7 6L39 10l-6.3 1.4L31 18l-1.6-6.6L23 10l6.4-2Z"/></svg>
+      <div><small id="chapter"></small><strong id="objective"></strong></div></div>
+    <div id="trailBar"><i></i></div>
+    <span id="progressText"></span>
+    <button id="lead" type="button"><kbd>F</kbd> <span>找礦</span></button>
+  </section>
+  <div id="focusPrompt"></div>
+  <div id="haul" role="status"></div>
+  <div id="toast" role="status"></div>
+  <div id="hitflash"></div><div id="bigHit"></div><div id="prog"></div>
+  <div id="dust" class="hidden"><b>用手機吹氣或擦掉礦上的岩灰</b><span>吹乾淨多拿一顆</span><div class="bar"><i id="dustBar"></i></div></div>
+  <div id="station" class="hidden"></div>
+  <div id="pcPanel" class="hidden"></div>
+  <div id="news"></div>
+  <button type="button" id="sound" class="chip">點一下開啟音效</button>
+  <div id="hint">手機＝手上的鎬：走到岩壁前一步，鎬尖碰到才挖得動・準星＝劈下去會碰到的地方（金色＝礦）・搖桿走路・歸零回正</div>
+</div>
+<main id="pair" aria-labelledby="gameTitle">
+  <div class="card">
+    <a class="back-home" href="/">
+      <svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true"><path d="M8 2 2 8l6 6M2 8h16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"/></svg>
+      回星墜礦坑
+    </a>
+    <header class="masthead">
+      <svg class="crest" viewBox="0 0 160 96" aria-hidden="true">
+        <path fill="none" stroke="#68978a" d="M4 52h35l41-41 41 41h35M37 52l43 38 43-38"/>
+        <path fill="#e7bf73" d="M8 48l4 4-4 4-4-4zm144 0 4 4-4 4-4-4zM77 3l3-3 3 3-3 3z"/>
+        <g transform="rotate(32 80 49)">
+          <path fill="#8d542e" stroke="#f6d39a" stroke-width="2" d="M76 30h8v52l-4 4-4-4z"/>
+          <path stroke="#ffd572" stroke-width="3" d="M76 48l8-4m-8 12 8-4m-8 12 8-4m-8 12 8-4"/>
+          <path fill="#e6fcda" d="M33 52C42 16 104 10 127 44l-13 1C91 32 61 32 33 52"/>
+          <path fill="#6fbfbc" d="M33 52Q77 16 127 44L112 50Q77 32 33 52"/>
+          <path fill="#133237" stroke="#ebbe70" stroke-width="3" d="M65 29l15-14 15 14-15 14z"/>
+          <path fill="#90f9d9" d="M73 29l7-7 7 7-7 7z"/>
+        </g>
+      </svg>
+      <div>
+        <h1 id="gameTitle">脈衝鎬</h1>
+        <p>深層礦脈</p>
+      </div>
+    </header>
+    <section class="invite" aria-labelledby="phoneTitle">
+      <div id="qr" role="img" aria-label="用手機相機掃描此配對碼"></div>
+      <div class="join">
+        <h2 id="phoneTitle">手機掃碼揮鎬</h2>
+        <p>按「開始」允許動作感測，或選「只用觸控操作」。</p>
+        <p class="room">房間碼 <b id="code"></b></p>
+      </div>
+      <div class="share">
+        <span id="url" dir="ltr"></span>
+        <button type="button" id="copyInvite">複製連結</button>
+      </div>
+    </section>
+    <p class="safety">
+      <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 1 2 4v4q0 7 8 11 8-4 8-11V4ZM7 9l2 2 4-4"/></svg>
+      握緊手機，和人及螢幕保持距離。
+    </p>
+    <div class="or">或</div>
+    <div class="launch">
+    <button type="button" id="depart">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="1.4"/><path fill="currentColor" d="M24 7 19 19 7 25 13 13ZM16 13 13 16 16 19 19 16Z" fill-rule="evenodd"/></svg>
+      <span>帶我去挖礦</span>
+    </button>
+    <button id="kb" type="button" aria-describedby="keys">
+      <svg aria-hidden="true" viewBox="0 0 30 20">
+        <rect x="1" y="1" width="28" height="18" rx="3"/>
+        <path d="M5 6h1m4 0h1m4 0h1m4 0h1m4 0h.1M5 10h1m4 0h1m4 0h1m4 0h1m4 0h.1M9 14h12"/>
+      </svg>
+      自由探索
+    </button>
+    </div>
+    <p id="keys"><span><kbd>WASD</kbd> 走路</span><span>滑鼠轉向</span><span>按住左鍵挖礦</span><span>F 帶路</span></p>
+  </div>
+  <p id="pairStatus" role="status">連線中…</p>
+  <nav class="modes" aria-label="礦坑風格">
+    <a id="moss" href="?art=moss">
+      <svg viewBox="0 0 36 36" aria-hidden="true">
+        <circle cx="18" cy="18" r="18" fill="#347964"/>
+        <path fill="#a6d78a" d="M3 9Q10-2 25 2L14 19Z"/>
+        <circle cx="15" cy="11" r="5" fill="#ffecac"/>
+        <path fill="#225341" d="M0 18 8 9l10 11 10-13 8 11a18 18 0 0 1-36 0"/>
+        <path fill="#68ae70" d="M3 28 14 16l6 6-5 13Q7 34 3 28"/>
+        <path fill="#fae380" d="m25 18 1.5 5 4.5 1-4.5 1.5L25 30l-1.5-4.5L19 24l4.5-1Z"/>
+      </svg>
+      苔火谷
+    </a>
+    <a id="dusk" href="?art=dusk">
+      <svg viewBox="0 0 36 36" aria-hidden="true">
+        <circle cx="18" cy="18" r="18" fill="#514b83"/>
+        <path fill="#e7daff" d="M19 3A8 8 0 1 0 29 14 8 8 0 0 1 19 3"/>
+        <path fill="#252850" d="M0 18 7 7l11 13 10-5 8 3a18 18 0 0 1-36 0"/>
+        <path fill="#8369c6" d="m6 25 4-14 5 13 1 10Zm11 7 7-11 3 8-9 5Z"/>
+        <path fill="#8ddcfb" d="M6 25l4-14v17Zm11 7 7-11-2 9Z"/>
+      </svg>
+      夜鐘窟
+    </a>
+  </nav>
+</main>
+<script src="vendor/three-r128.min.js"></script>
+<script src="vendor/screen-addons.min.js"></script>
+<script src="js/link.js"></script>
+<script src="js/grotto.js"></script>
+<script src="js/world.js"></script>
+<script src="js/forgeui.js"></script>
+<script src="js/forge3d.js"></script>
+<script src="js/panel.js"></script>
+<script src="js/dig-queue.js"></script>
+<script src="js/trail.js"></script>
+<script src="js/solo-touch.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

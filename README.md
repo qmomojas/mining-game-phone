@@ -1,6 +1,8 @@
-# 脈衝鎬 · 深層礦脈
+# 星墜礦坑 · STARFALL
 
-一支手機就能挖礦，也可以用電腦玩，或把手機當成電腦的礦鎬和搖桿。沿著金色閃光挖礦，回村賣掉部分礦石，再用留下的材料鍛造下一把鎬。每個世界的礦藏有限，所有玩家共用同一份挖掘紀錄。
+一鎬可以引爆整條礦脈。沿著亮邊挖進三層礦坑，趁燈火還亮著把三枚星核帶回地表。手機、滑鼠或鍵盤都可以直接玩，也可以把手機當成電腦的觸控礦圖。
+
+![星墜礦坑首頁](docs/reviews/2026-12-21-starfall/after.webp)
 
 ## 立即試玩
 
@@ -9,6 +11,21 @@
 ```sh
 node dev/server.mjs
 ```
+
+開啟 [星墜礦坑](http://localhost:8787/)，點「開始遠征」。不需要帳號、第二台裝置或動作權限。
+
+1. 從最上排選擇亮邊的格子。輕點挖一格，相連的同色寶石會一口氣碎開。火藥桶會引爆周圍的格子。每鎬花一點燈火，停下思考不耗油，油燈最多補三點。
+2. 長按可以滑動改瞄。指針進綠區就放開，完美重擊能打穿玄鐵岩並震碎旁邊的石頭。滑出礦壁放開可以取消。鍵盤用 Tab 選格，按住空白鍵或 Enter 再放開，Esc 暫停。
+3. 集滿三格脈衝後，按閃電，選一格免費十字爆破。可以打到深處，星核得親手挖。挖到星核可以離開，也能先追採綠光寶石，多拿 300 分。
+4. 每次下井從三件裝備中選一件，效果持續到這局結束。結算後用星砂在工坊升級長明燈、引雷石或鑑礦鏡。圖鑑會記錄發現、勝場和最高分。
+
+進度存在主畫面所在瀏覽器的 `localStorage`，重新整理可續局。更換網域或裝置不會同步。瀏覽器限制儲存時仍可玩，關閉頁面可能遺失進度。
+
+**雙螢幕**　主畫面點「手機配對」。手機掃碼，或在同一網站的 [手機控制器](http://localhost:8787/dive-pad.html) 輸入六碼。跨裝置請用雙方能開啟的區網 IP 或 HTTPS 網址。僅與自己的手機分享房號。
+
+## 多人礦區 · 脈衝鎬
+
+從首頁右下角進入[原本的 3D 多人礦區](http://localhost:8787/mine.html)。世界、採礦、交易、鍛造與體感操作沿用獨立的共用世界和帳本。星砂不會轉成多人模式的貨幣。
 
 電腦開啟 [苔火谷](http://localhost:8787/?art=moss) 或 [夜鐘窟](http://localhost:8787/?art=dusk)。選單可以切換畫風，會保留目前的礦區和畫質設定。
 
@@ -30,7 +47,7 @@ node dev/server.mjs
 
 握緊手機，與人、家具和螢幕保持距離。**手機無法用電腦的 localhost 位址。** 同一區網可在電腦瀏覽器用電腦的區網 IP 開啟遊戲，再掃螢幕上的 QR 碼。一般 HTTP 網址可試觸控，動作感測與麥克風要用 HTTPS 並取得授權。拒絕權限仍可用按鈕、搖桿和手指擦灰。
 
-## 存檔與效能
+### 多人存檔與效能
 
 - 預設礦區為 `w1`，加上 `?world=demo` 進入獨立測試礦區。本機資料保存在 `dev/.data/`，可用 `DEV_DATA_DIR` 指定其他資料夾。正式世界由 Cloudflare Durable Objects 保存。
 - 玩家身分保存在打開礦坑畫面的瀏覽器，帳本依礦區保存。清除網站資料、換瀏覽器或使用私密模式可能無法找回進度。配對碼只分享給自己的手機。
@@ -44,9 +61,10 @@ node --test --test-concurrency=1
 python3 -m pip install playwright==1.62.0
 python3 -m playwright install chromium
 python3 tests/phone_controller.py
+python3 tests/dive_e2e.py
 python3 tests/release_e2e.py
 ```
 
-瀏覽器測試會建立獨立的本機環境。PR 會跑語法、Node 測試、兩組瀏覽器測試與 Wrangler 模擬打包。人工核准合併後，只有通過檢查且仍為最新的 `main` 會自動部署。需在 GitHub Actions Secrets 設定 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`，缺少時會略過部署並發出警告。
+瀏覽器測試會建立獨立的本機環境。PR 會跑語法、Node 測試、三組瀏覽器測試與 Wrangler 模擬打包。人工核准合併後，只有通過檢查且仍為最新的 `main` 會自動部署。需在 GitHub Actions Secrets 設定 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`，缺少時會略過部署並發出警告。
 
-[從空背包到第一把鎬的實測](docs/reviews/2026-12-21-first-vein/README.md) · [上線候選版實測與截圖](docs/reviews/2026-12-21-release/README.md) · [連線協定](docs/protocol.md) · [操作分鏡](docs/motion/index.html) · [協作規則](AGENTS.md)
+[星墜礦坑遊玩截圖與效能](docs/reviews/2026-12-21-starfall/README.md) · [從空背包到第一把鎬的實測](docs/reviews/2026-12-21-first-vein/README.md) · [上線候選版實測與截圖](docs/reviews/2026-12-21-release/README.md) · [連線協定](docs/protocol.md) · [操作分鏡](docs/motion/index.html) · [協作規則](AGENTS.md)

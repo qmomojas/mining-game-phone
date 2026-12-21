@@ -12,7 +12,7 @@ async def main():
         scr = await b.new_page(viewport={"width":1280,"height":720}); errs=[]
         await route(scr); scr.on("pageerror", lambda e: errs.append('S:'+str(e)[:300])); scr.on("console", lambda m: m.type=="error" and errs.append('SC:'+m.text[:200]))
         t0 = asyncio.get_event_loop().time()
-        await scr.goto("http://localhost:8787/"); await scr.wait_for_function("window.__game && __game.W", timeout=300000)
+        await scr.goto("http://localhost:8787/mine.html"); await scr.wait_for_function("window.__game && __game.W", timeout=300000)
         print('screen ready s', round(asyncio.get_event_loop().time()-t0,1), await scr.evaluate("'code '+__game.code+' chunks '+__game.W.loaded+' meshes '+__game.W.meshes.length"))
         await scr.wait_for_timeout(3000); await scr.screenshot(path="/tmp/pc_pair.png")
         code = await scr.evaluate("__game.code")

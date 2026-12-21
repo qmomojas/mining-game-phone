@@ -19,6 +19,11 @@ const DATA = path.resolve(process.env.DEV_DATA_DIR || path.join(here, '.data'));
 const PORT = Number(process.argv[2] ?? 8787);
 const TYPES = {'.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.json':'application/json', '.svg':'image/svg+xml', '.png':'image/png', '.webp':'image/webp', '.glb':'model/gltf-binary'};
 const CODE = /^[A-Z0-9]{4,8}$/;
+// Cloudflare 靜態頁可省略 .html，本機也支援相同的入口。
+const PAGES = new Map([
+  ['/', 'index.html'], ['/mine', 'mine.html'],
+  ['/phone', 'phone.html'], ['/dive-pad', 'dive-pad.html'],
+]);
 const rooms = new Map();   // code -> {screen, pad}
 
 const server = http.createServer((req, res) => {
@@ -29,7 +34,7 @@ const server = http.createServer((req, res) => {
   if (m) { res.writeHead(302, {Location:`/phone.html?room=${m[1].toUpperCase()}`}); return res.end(); }
   let file;
   try {
-    file = fs.realpathSync(path.join(ROOT, pathname === '/' ? 'index.html' : pathname));
+    file = fs.realpathSync(path.join(ROOT, PAGES.get(pathname) ?? pathname));
     if (!file.startsWith(ROOT + path.sep) || !fs.statSync(file).isFile()) file = null;
   } catch { file = null; }
   if (!file) { res.writeHead(404); return res.end('not found'); }

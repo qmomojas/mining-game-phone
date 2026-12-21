@@ -284,7 +284,7 @@ def interrupted_start(browser, origin):
         close() { this.readyState = 3; }
       };
     }""")
-    page.goto(origin + "/?world=partial")
+    page.goto(origin + "/mine.html?world=partial")
     page.locator("#kb").click()
     page.wait_for_function(
         "window.__game && __game.W && !__game.WI.online && __game.stats.triangles > 0",
@@ -318,7 +318,7 @@ def first_pick(browser, origin):
             session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
     try:
-        page.goto(origin + "/?world=beginner")
+        page.goto(origin + "/mine.html?world=beginner")
         page.wait_for_function("window.__game?.WI.conn && __game.me")
         assert page.evaluate("__game.me.gold === 0 && !__game.me.ore.some(Boolean)")
         page.tap("#depart")
@@ -379,7 +379,7 @@ def run(browser, url):
     watch(screen)
     screen.add_init_script(STEP_CLOCK)
     try:
-        screen.goto(f"{url}/?art=moss&quality=lite&world=smoke")
+        screen.goto(f"{url}/mine.html?art=moss&quality=lite&world=smoke")
         wait_for_world(screen, "moss")
         screen.locator("#kb").click()
         screen.evaluate(
