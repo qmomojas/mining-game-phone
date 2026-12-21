@@ -4,55 +4,145 @@
 (() => {
   const $ = id => document.getElementById(id);
   const qs = new URLSearchParams(location.search);
-  $('code').value = (qs.get('room') || localStorage.getItem('room') || '').toUpperCase();
-  $('pname').value = localStorage.getItem('pname') || '';
-  let net = null, det = new Gesture.GestureDetector(), mode = 'mine';
-  let fastAt = -1e9, screenOn = false, yaw0 = null, pitch0 = 0, lastLook = 0, freezeUntil = 0, dragYaw = 0, dragPitch = 0;
-  let orient = {a:0, b:0, g:0, ok:false}, rec = null;
+  // 禁用儲存空間的瀏覽器也能配對。
+  function read(key) { try { return localStorage.getItem(key) || ''; } catch { return ''; } }
+  function save(key, value) { try { localStorage.setItem(key, value); } catch {} }
+  $('code').value = (qs.get('room') || read('room')).trim().toUpperCase();
+  $('pname').value = read('pname');
+  $('dbg').classList.toggle('hidden', qs.get('debug') !== '1');
+  let net = null, paired = false, det = new Gesture.GestureDetector(), playerName = '';
+  let fastAt = -1e9, lastLook = 0, freezeUntil = 0, rec = null;
+  let wakeLock = null, wakeRequest = 0, sensorTimer, manual = false, warned = false;
   const ORE = {1:'銅頁石', 2:'翠晶', 3:'熔晶', 4:'虹晶'};
 
-  $('go').onclick = async () => {
+  const startHint = $('why').innerHTML;
+  function message(t) { $('why').textContent = t; $('why').classList.add('error'); }
+  $('pairForm').onsubmit = e => { e.preventDefault(); join(true); };
+  $('manual').onclick = () => join(false);
+  $('leave').onclick = () => leave();
+
+  function join(motion) {
+    if (net) return;
     const code = $('code').value.trim().toUpperCase();
-    if (!/^[A-Z0-9]{4,8}$/.test(code)) { $('why').textContent = '請輸入電腦畫面上的 4 碼房間碼'; return; }
-    // iOS 13+：一定要在點擊裡要權限
-    let denied = false;
-    try {
-      if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) {
-        const r = await DeviceMotionEvent.requestPermission(); if (r === 'denied') denied = true;
-        if (DeviceOrientationEvent.requestPermission) await DeviceOrientationEvent.requestPermission().catch(() => {});
+    if (!/^[A-Z0-9]{4,8}$/.test(code)) { message('請輸入電腦畫面上的英數房間碼'); $('code').focus(); return; }
+    playerName = $('pname').value.trim().slice(0, 12);
+    save('room', code); save('pname', playerName);
+    Feel.unlock();
+    manual = !motion;
+    $('start').classList.add('hidden');
+    $('pad').classList.remove('hidden');
+    $('room').textContent = '房間 ' + code;
+    setConn('連線中…');
+    net = Link.link(code, 'pad', onMsg, onState);
+    senseStatus();
+    if (motion) {
+      // iOS 要在同一次點擊裡同時請求兩種權限，不等待對話框就能操作搖桿。
+      const session = net;
+      const warn = () => { if (net === session) { warned = true; senseStatus(); } };
+      sensorTimer = setTimeout(warn, 2500);
+      for (const api of [window.DeviceMotionEvent, window.DeviceOrientationEvent]) {
+        if (!api?.requestPermission) continue;
+        try { api.requestPermission().then(r => { if (r === 'denied') warn(); }, warn); }
+        catch { warn(); }
       }
-    } catch (e) { /* 有些瀏覽器有這個函式但不用問：照樣開始 */ }
-    if (denied) { $('why').textContent = '動作感測被拒絕了：請到「設定 › Safari › 動作與方向取用」打開後重新整理。（還是可以用拖曳和按鈕玩）'; }
-    if (!window.isSecureContext && !/localhost|127\.0\.0\.1/.test(location.host)) { $('why').textContent = '手機必須用 https 網址開，才拿得到動作感測。'; }
-    Feel.unlock();   // 手機喇叭：要在這次點擊裡解鎖
-    localStorage.setItem('room', code);
-    const nm = $('pname').value.trim().slice(0, 12); localStorage.setItem('pname', nm);
-    $('start').classList.add('hidden'); $('pad').classList.remove('hidden'); $('room').textContent = '房間 ' + code;
-    try { navigator.wakeLock && navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {}   // 不要等：有些瀏覽器會卡住
-    net = Link.link(code, 'pad', onMsg, st => { if (st === 'replaced') setConn('被另一支手機取代了', 'bad'); else if (st !== 'open') setConn('重新連線中…', 'bad'); });
-    window.addEventListener('devicemotion', onMotion);
-    setTimeout(() => { if (!motionSeen) $('motionWarn').classList.remove('hidden'); }, 2500);   // 2.5 秒內完全沒收到感測：多半是權限沒開
-    window.addEventListener('deviceorientation', e => { if (e.alpha == null) return; if (!gotOrient) { gotOrient = true; if (ST) renderPanel(ST); } orient = {a:e.alpha, b:e.beta, g:e.gamma, ok:true}; qNow = quatOf(e.alpha, e.beta, e.gamma); if (!q0) calibrate(); sendLook(performance.now()); });
-  };
+      window.addEventListener('devicemotion', onMotion);
+      window.addEventListener('deviceorientation', onOrientation);
+    }
+    stayAwake();
+  }
+
+  function senseStatus() {
+    const touch = manual || (warned && !gotOrient);
+    $('pad').classList.toggle('touch', touch);
+    $('zero').textContent = touch ? '視角歸零' : '歸零';
+    $('motionWarn').classList.toggle('hidden', manual || !warned || (motionSeen && gotOrient));
+    $('motionWarn').textContent = !window.isSecureContext ? '動作感測需要 HTTPS，現在可用觸控。'
+      : !gotOrient ? '未收到方向感測，可用搖桿和揮鎬按鈕。' : '未收到揮動感測，請按「揮鎬」。';
+    if (touch) flash('觸控模式', '上下移動，左右轉身，靠近岩壁按揮鎬');
+    else if (!gotOrient) flash('握緊手機', '螢幕朝向自己，手機直立後按歸零');
+  }
+
+  async function stayAwake() {
+    if (!net || document.hidden || !navigator.wakeLock || wakeLock) return;
+    const request = ++wakeRequest;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (request !== wakeRequest) { await lock.release(); return; }
+      wakeLock = lock;
+      lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+    } catch {} // 省電模式可拒絕，不影響遊戲
+  }
+  function rest() {
+    releaseControls();
+    dustEnd(false);
+    stopRec(false);
+    wakeRequest++;
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  }
+  function clearScreen() {
+    paired = false;
+    releaseControls();
+    dustEnd(false);
+    stopRec(false);
+    setProximity(-1);
+    ST = null;
+    $('pGold').textContent = '0'; $('pFrag').textContent = ''; $('pPick').textContent = '鐵鎬';
+    $('panel').className = 'panel hidden';
+    $('panel').replaceChildren();
+    $('panel')._h = '';
+    $('pad').classList.remove('trading', 'forging', 'timing', 'sheetOpen');
+    stickLabels();
+  }
+  function leave(reason) {
+    clearTimeout(sensorTimer);
+    window.removeEventListener('devicemotion', onMotion);
+    window.removeEventListener('deviceorientation', onOrientation);
+    rest();
+    const old = net;
+    net = null;
+    old?.close();
+    clearScreen();
+    motionSeen = gotOrient = warned = false;
+    qNow = q0 = lastQ = null;
+    freezeUntil = lastLook = 0;
+    fastAt = -1e9;
+    det = new Gesture.GestureDetector();
+    $('pad').classList.add('hidden'); $('start').classList.remove('hidden');
+    if (reason) message(reason);
+    else { $('why').classList.remove('error'); $('why').innerHTML = startHint; }
+  }
+  function onState(state) {
+    if (!net) return;
+    if (state === 'replaced') leave('另一支手機已連上這個房間。請確認電腦上的房間碼。');
+    else if (state === 'closed') { clearScreen(); setConn('重新連線中…', 'bad'); }
+  }
+  window.addEventListener('blur', releaseControls);
+  window.addEventListener('pagehide', rest);
+  document.addEventListener('visibilitychange', () => document.hidden ? rest() : stayAwake());
 
   function setConn(t, cls) { $('conn').textContent = t; $('conn').className = 'chip ' + (cls || ''); }
   function onMsg(m) {
-    if ((m.t === 'hello' && m.peer) || (m.t === 'peer' && m.role === 'screen' && m.on)) { const nm = localStorage.getItem('pname'); if (nm) setTimeout(() => net && net.send({t:'name', name:nm}), 200); }
-    if (m.t === 'hello' || m.t === 'peer') { if (m.t === 'hello' ? m.peer : m.role === 'screen') screenOn = m.t === 'hello' ? m.peer : m.on; setConn(screenOn ? '已連上螢幕' : '等待電腦螢幕…', screenOn ? 'ok' : ''); }
+    if (m.t === 'hello' || (m.t === 'peer' && m.role === 'screen')) {
+      paired = !!(m.t === 'hello' ? m.peer : m.on);
+      if (!paired) clearScreen();
+      else if (playerName) net.send({t:'name', name:playerName});
+      setConn(paired ? '已連上螢幕' : '等待電腦螢幕…', paired ? 'ok' : '');
+    }
     if (m.t === 'hit' && m.miss) { flash('揮空了', '走近岩壁，螢幕準星變亮再揮'); Feel.play('miss'); return; }
     if (m.t === 'hit') {
-      const ore = ORE[m.ore];
-      flash(ore ? `${ore} +${m.n || 1}` : (m.hard ? '太硬了！' : '碎石'), ore ? `背包 ${ore} ${m.total || ''}` : (m.near ? '碎石帶著光…附近有礦' : ''), !!ore);
-      if (!m.miss) { Feel.play('swing', m.s ?? 0.7); Feel.buzz(Math.round(20 + 60 * (m.s ?? 0.7))); }   // 碰到岩面的那一下
+      const ore = Number.isInteger(m.ore) && ORE[m.ore];
+      const strength = Number.isFinite(m.s) ? Math.max(0, Math.min(1, m.s)) : 0.7;
+      const count = Number.isSafeInteger(m.n) ? m.n : 1, total = Number.isSafeInteger(m.total) ? m.total : '';
+      flash(ore ? `${ore} +${count}` : (m.hard ? '太硬了！' : '碎石'), ore ? `背包 ${ore} ${total}` : (m.near ? '碎石帶著光…附近有礦' : ''), !!ore);
+      Feel.play('swing', strength); Feel.buzz(Math.round(20 + 60 * strength));   // 碰到岩面的那一下
       if (ore) { Feel.play('ore', m.ore); Feel.buzz([30, 40, 60, 40, 90]); }
-      else if (m.prog != null) { Feel.play('crack', m.prog); Feel.buzz([15, 25, 15]); flash(`裂開 ${Math.round(m.prog * 100)}%`, m.s < 0.45 ? '劈快一點，一下裂更多' : `再一下！`, false); }
+      else if (Number.isFinite(m.prog)) { Feel.play('crack', m.prog); Feel.buzz([15, 25, 15]); flash(`裂開 ${Math.round(m.prog * 100)}%`, strength < 0.45 ? '劈快一點，一下裂更多' : `再一下！`, false); }
       else if (m.hard) { Feel.play('hard'); Feel.buzz(80); } else Feel.play('rubble');
     }
-    if (m.t === 'prox') prox = +m.d;
+    if (m.t === 'prox' && Number.isFinite(m.d)) setProximity(m.d);
     if (m.t === 'tap') { Feel.play('hard'); Feel.buzz(25); }
     if (m.t === 'me') renderPanel(m);
-    if (m.t === 'dust') dustStart(m);
-    if (m.t === 'mode') { mode = m.mode; }
+    if (m.t === 'dust' && !document.hidden && Number.isInteger(m.ore) && ORE[m.ore]) dustStart(m);
   }
 
   // ---- 手機姿態：瞄準和礦鎬都跟著手機轉（四元數，相對於「歸零」那一刻的方向）----
@@ -84,7 +174,7 @@
   }
   function calibrate() { if (qNow) q0 = uprightAt(qNow); }
   // 歸零：手機現在的方向當正前方，螢幕視角拉回水平
-  $('zero').onclick = () => { calibrate(); lastQ = null; net && net.send({t:'recenter'}); if (navigator.vibrate) navigator.vibrate(20); flash('已歸零', '手機現在指的方向＝正前方'); };
+  $('zero').onclick = () => { calibrate(); lastQ = null; net && net.send({t:'recenter'}); Feel.buzz(20); flash('已歸零', gotOrient ? '手機現在指的方向＝正前方' : '視角已恢復水平'); };
   function sendLook(now) {
     if (!qNow || !q0 || now - lastLook < (now - fastAt < 300 ? 14 : 33)) return;   // 揮的時候送快一點（約 70 次／秒），鎬尖碰撞才準
     let r = qmul(qinv(q0), qNow); if (r[3] < 0) r = r.map(v => -v);
@@ -95,25 +185,40 @@
 
   // ---- 感測 → 手勢 ----
   let accMax = 0, gyroMax = 0, motionSeen = false;
+  function onOrientation(e) {
+    if (!net || document.hidden || ![e.alpha, e.beta, e.gamma].every(Number.isFinite)) return;
+    if (!gotOrient) {
+      gotOrient = true;
+      senseStatus();
+      flash('握緊手機', '螢幕朝向自己，手機直立後按歸零');
+      if (ST) renderPanel(ST);
+    }
+    qNow = quatOf(e.alpha, e.beta, e.gamma);
+    if (!q0) calibrate();
+    sendLook(performance.now());
+  }
   function onMotion(e) {
+    if (!net || document.hidden) return;
     const a = e.accelerationIncludingGravity || {}, r = e.rotationRate || {}, now = e.__t != null ? e.__t : performance.now();
-    if (a.x == null) return;
-    if (!motionSeen) { motionSeen = true; $('motionWarn').classList.add('hidden'); }
-    const lin = e.acceleration && e.acceleration.x != null ? e.acceleration : null, s = {t:now, ax:a.x, ay:a.y, az:a.z, rx:r.beta || 0, ry:r.gamma || 0, rz:r.alpha || 0};
+    if (![a.x, a.y, a.z].every(Number.isFinite)) return;
+    if (!motionSeen) { motionSeen = true; senseStatus(); }
+    const lin = e.acceleration && [e.acceleration.x, e.acceleration.y, e.acceleration.z].every(Number.isFinite) ? e.acceleration : null, s = {t:now, ax:a.x, ay:a.y, az:a.z, rx:r.beta || 0, ry:r.gamma || 0, rz:r.alpha || 0};
     if (lin) { s.lx = lin.x; s.ly = lin.y; s.lz = lin.z; }   // 手機直接給不含重力的加速度：比自己濾準
     if (rec) { rec.push([Math.round(now - rec.t0), +s.ax.toFixed(2), +s.ay.toFixed(2), +s.az.toFixed(2), Math.round(s.rx), Math.round(s.ry), Math.round(s.rz)]); if (now - rec.t0 > 5000) stopRec(); }
     const gyro = Math.hypot(s.rx, s.ry, s.rz); if (gyro > 250) freezeUntil = now + 200; if (gyro > 150) fastAt = now;   // 只有揮鎬這種快動作才鎖視角；轉手機看四周通常 < 200°/s
     if (qNow) s.up = rot(qNow, [0, 1, 0])[2];   // 手機頂端朝上的程度（1＝直立朝上、0＝水平、-1＝朝下）：分辨「劈下去」和「舉起來」
     const ev = det.push(s);
     // 數值面板
-    const la = Math.abs(Math.hypot(s.ax, s.ay, s.az) - 9.81); accMax = Math.max(accMax * 0.96, la); gyroMax = Math.max(gyroMax * 0.96, gyro);
-    $('mAcc').style.setProperty('--v', Math.min(100, accMax / 40 * 100) + '%'); $('vAcc').textContent = accMax.toFixed(0);
-    $('mGyro').style.setProperty('--v', Math.min(100, gyroMax / 900 * 100) + '%'); $('vGyro').textContent = gyroMax.toFixed(0);
-    if (ev && ev.type === 'weak') { flash('再用力一點', '像拿鎬一樣，從肩膀高度用力往下劈'); net && net.send({t:'weak'}); }
+    if ($('dbg').open) {
+      const la = Math.abs(Math.hypot(s.ax, s.ay, s.az) - 9.81); accMax = Math.max(accMax * 0.96, la); gyroMax = Math.max(gyroMax * 0.96, gyro);
+      $('mAcc').style.setProperty('--v', Math.min(100, accMax / 40 * 100) + '%'); $('vAcc').textContent = accMax.toFixed(0);
+      $('mGyro').style.setProperty('--v', Math.min(100, gyroMax / 900 * 100) + '%'); $('vGyro').textContent = gyroMax.toFixed(0);
+    }
+    if (ev && ev.type === 'weak') { flash('輕輕揮動', '握緊手機，用手腕向下揮，注意周圍距離'); net && net.send({t:'weak'}); }
     else if (ev) {
       net && net.send({t:'g', type:ev.type, dir:ev.dir, s:+ev.strength.toFixed(2)});
       Feel.play('whoosh', ev.strength);   // VR：揮的時候只有破風聲；鎬尖真的碰到岩面，電腦回 hit 才響、才震
-      flash(ev.strength > 0.85 ? '重擊！' : ev.strength > 0.45 ? '揮鎬！' : '輕敲', `力道 ${Math.round(ev.strength * 100)}%` + (ev.strength < 0.45 ? '・劈快一點更有力' : ''));
+      flash(ev.strength > 0.85 ? '重擊！' : ev.strength > 0.45 ? '揮鎬！' : '輕敲', `力道 ${Math.round(ev.strength * 100)}%` + (ev.strength < 0.45 ? '・保持小幅度' : ''));
       $('power').style.setProperty('--v', Math.round(ev.strength * 100) + '%'); $('power').classList.remove('on'); void $('power').offsetWidth; $('power').classList.add('on'); clearTimeout(window.__pwT); window.__pwT = setTimeout(() => $('power').classList.remove('on'), 900);
       $('last').textContent = `${ev.type}/${ev.dir}・加速度峰值 ${ev.peakAcc}・角速度峰值 ${ev.peakGyro}`;
     }
@@ -123,74 +228,220 @@
   function flash(big, small, ore) { const f = $('flash'); $('flashBig').textContent = big; $('flashSmall').textContent = small || ''; f.classList.add('pop'); f.classList.toggle('ore', !!ore); clearTimeout(flashT); flashT = setTimeout(() => f.classList.remove('pop'), 220); }
 
   // ---- 圓形搖桿：上下＝前進後退、左右＝轉向；放開自動回中 ----
-  (() => {
-    const el = $('stick'), knob = $('knob'); let id = null, last = {x:0, y:0}, sentAt = 0;
-    const send = (x, y, force) => { const now = performance.now(); if (!force && now - sentAt < 33) return; if (!force && Math.abs(x - last.x) < 0.03 && Math.abs(y - last.y) < 0.03) return; sentAt = now; last = {x, y}; net && net.send({t:'move', x:+x.toFixed(2), y:+y.toFixed(2)}); };
-    const at = e => { const r = el.getBoundingClientRect(), R = r.width / 2; let dx = (e.clientX - r.left - R) / (R * 0.72), dy = (e.clientY - r.top - R) / (R * 0.72); const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
-      knob.style.transform = `translate(${dx * R * 0.72}px, ${dy * R * 0.72}px)`;
-      // 中間 12% 是死區；之後用平滑曲線（推一點點＝慢慢走，推到底＝全速），比線性好控制
-      const m = Math.min(1, l), k = m < 0.12 ? 0 : Math.pow((m - 0.12) / 0.88, 1.4) / (m || 1); send(dx * k, -dy * k); };
-    el.addEventListener('pointerdown', e => { id = e.pointerId; el.setPointerCapture(id); at(e); });
-    el.addEventListener('pointermove', e => { if (e.pointerId === id) at(e); });
-    const up = e => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; send(0, 0, true); };
-    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-  })();
-  $('mode') && ($('mode').onclick = () => {});
-  // 測試用：點一下就送一次往下劈（用來確認連線和挖掘，正式玩法還是揮手機）
-  $('tapDig').onclick = () => { net && net.send({t:'g', type:'swing', dir:'down', s:0.8}); flash('揮鎬！', '（按鈕測試）'); Feel.unlock(); Feel.play('swing', 0.8); Feel.buzz(15); };
+  const stick = $('stick'), knob = $('knob');
+  let pointer = null, sentAt = 0, lastX = 0, lastY = 0, moveTimer;
+  function sendMove(x, y, force = false) {
+    const now = performance.now();
+    if (!force) {
+      if (Math.abs(x - lastX) < 0.03 && Math.abs(y - lastY) < 0.03 && (x || y)) return;
+      if (x === lastX && y === lastY) return;
+      if (now - sentAt < 33) {
+        clearTimeout(moveTimer);
+        moveTimer = setTimeout(() => sendMove(x, y), 33 - (now - sentAt));
+        return;
+      }
+    }
+    clearTimeout(moveTimer);
+    sentAt = now; lastX = x; lastY = y;
+    const held = !!(x || y);
+    net?.send({t:'move', x:+x.toFixed(2), y:+y.toFixed(2), held});
+    if (held) moveTimer = setTimeout(() => sendMove(x, y, true), 350);
+  }
+  function moveStick(e) {
+    if (pointer !== e.pointerId) return;
+    const rect = stick.getBoundingClientRect(), R = rect.width / 2;
+    if (R <= 0) return;
+    let dx = (e.clientX - rect.left - R) / (R * 0.72), dy = (e.clientY - rect.top - R) / (R * 0.72);
+    const l = Math.hypot(dx, dy);
+    if (l > 1) { dx /= l; dy /= l; }
+    knob.style.transform = `translate(${dx * R * 0.72}px, ${dy * R * 0.72}px)`;
+    // 中間 12% 是死區，再用平滑曲線控制速度。
+    const m = Math.min(1, l), k = m < 0.12 ? 0 : Math.pow((m - 0.12) / 0.88, 1.4) / (m || 1);
+    sendMove(dx * k, -dy * k);
+  }
+  function releaseStick(e) {
+    if (pointer === null || (e && e.pointerId !== pointer)) return;
+    pointer = null;
+    knob.style.transform = '';
+    sendMove(0, 0, true);
+  }
+  stick.addEventListener('pointerdown', e => {
+    if (pointer !== null || e.button !== 0) return;
+    pointer = e.pointerId;
+    stick.setPointerCapture(pointer);
+    sentAt = -Infinity;
+    moveStick(e);
+  });
+  stick.addEventListener('pointermove', moveStick);
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) stick.addEventListener(event, releaseStick);
+  function hasScreen() {
+    if (!paired) flash('等待螢幕', '請確認電腦上的房間碼，或點右上角換房');
+    return paired;
+  }
+  $('tapDig').onclick = () => {
+    Feel.unlock();
+    if (!hasScreen() || !net?.send({t:'g', type:'swing', dir:'down', s:0.8})) return;
+    flash('揮鎬！', '準星亮起時瞄準岩壁');
+    Feel.play('whoosh', 0.8);
+  };
 
   // ---- 錢包和站點面板：收購站賣礦、鍛造坊選材／淬火／放棄、新礦區 ----
   let ST = null, gotOrient = false;   // gotOrient：這支手機有沒有陀螺儀姿態
   const act = m => { net && net.send(Object.assign({t:'act'}, m)); Feel.buzz(10); };
-  function renderPanel(m) {
-    ST = m; const me = m.me, el = $('panel'); if (!me) return;
-    $('pGold').textContent = me.gold; $('pFrag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pPick').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
-    const h = Panel.html(m, gotOrient ? 'gyro' : 'stick');   // 沒有陀螺儀：說明改成用搖桿和按鈕
-    const title = (/<h3>(.*?)<\/h3>/.exec(h) || [])[1] || '';
-    if (m.station !== el._st || m.forge !== el._fs) { el._st = m.station; el._fs = m.forge; el.classList.remove('min'); }   // 換站點或鍛造換步驟：自動打開
-    if (h !== el._h) { el._h = h; el.innerHTML = `<div class="sheetHead"><b>${title}</b><button data-sheet="1">${el.classList.contains('min') ? '▲ 打開' : '▼ 收起'}</button></div><div class="sheetBody">${h}</div>`; }
-    el.classList.toggle('hidden', !h);
+  const panel = $('panel'), releaseHold = Panel.bind(panel, act);
+  function stickLabels(step) {
+    const labels = step === 'edge' ? ['加壓', '放鬆', '往左', '往右'] :
+      step === 'cut' ? ['', '', '往左', '往右'] : ['前進', '後退', '左轉', '右轉'];
+    stick.querySelectorAll('span').forEach((span, i) => { span.textContent = labels[i]; });
+    stick.setAttribute('aria-label', labels.filter(Boolean).join('、'));
   }
-  Panel.bind($('panel'), m => act(m));
-  // 收起／打開抽屜（收起時搖桿就露出來，可以走開）
-  $('panel').addEventListener('click', e => { const b = e.target.closest('button[data-sheet]'); if (!b) return; const el = $('panel'); el.classList.toggle('min'); b.textContent = el.classList.contains('min') ? '▲ 打開' : '▼ 收起'; });
+  function renderPanel(m) {
+    const me = m.me;
+    if (typeof me?.pick?.name !== 'string' || !Number.isFinite(me.stats?.power) || !Number.isSafeInteger(me.gold) || !Number.isSafeInteger(me.frag)) return;
+    $('pGold').textContent = me.gold; $('pFrag').textContent = me.frag ? `碎片 ${me.frag}` : '';
+    $('pPick').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
+    const h = Panel.html(m, gotOrient ? 'gyro' : 'stick');
+    const changed = m.station !== ST?.station || m.forge !== ST?.forge;
+    ST = m;
+    if (changed) {
+      releaseControls();
+      stickLabels(m.forge);
+      panel.classList.remove('min');
+    }
+    if (changed || panel._h !== h) {
+      releaseHold();
+      const scroll = changed ? 0 : panel.querySelector('.sheetBody')?.scrollTop || 0;
+      const title = (/<h3>(.*?)<\/h3>/.exec(h) || [])[1] || '新礦區';
+      panel._h = h;
+      panel.innerHTML = h ? `<div class="sheetHead"><b>${title}</b><button data-sheet="1">${panel.classList.contains('min') ? '▲ 打開' : '▼ 收起'}</button></div><div class="sheetBody">${h}</div>` : '';
+      if (h) panel.querySelector('.sheetBody').scrollTop = scroll;
+    }
+    panel.classList.toggle('hidden', !h);
+    $('pad').classList.toggle('trading', !!h);
+    $('pad').classList.toggle('forging', !!h && !!m.forge);
+    $('pad').classList.toggle('timing', !!h && (m.forge === 'hammer' || m.forge === 'quench'));
+    $('pad').classList.toggle('sheetOpen', !!h && !panel.classList.contains('min'));
+  }
+  panel.addEventListener('click', e => {
+    const b = e.target.closest('button[data-sheet]');
+    if (!b) return;
+    releaseControls();
+    const min = panel.classList.toggle('min');
+    $('pad').classList.toggle('sheetOpen', !min);
+    b.textContent = min ? '▲ 打開' : '▼ 收起';
+  });
 
-  // ---- 卡住了：按住 1 秒回大廳（按住才算，避免揮的時候誤觸）----
-  (() => { const b = $('home'); let tm = null;
-    const on = e => { e.preventDefault(); b.classList.add('hold'); tm = setTimeout(() => { tm = null; b.classList.remove('hold'); net && net.send({t:'home'}); flash('回到村子', '右邊收購站賣礦・左邊鍛造坊打鎬'); Feel.buzz(40); }, 1000); };
-    const off = () => { if (tm) clearTimeout(tm); tm = null; b.classList.remove('hold'); };
-    b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointerleave', off); b.addEventListener('pointercancel', off); })();
+  // 按住 1 秒回村。離開按鈕、切換分頁或連線中斷時，取消所有持續動作。
+  const home = $('home');
+  let homeTimer, homePointer = null;
+  function cancelHome(e) {
+    if (homePointer === null || (e && e.pointerId !== homePointer)) return;
+    clearTimeout(homeTimer);
+    homePointer = null;
+    home.classList.remove('hold');
+  }
+  home.addEventListener('pointerdown', e => {
+    if (homePointer !== null || e.button !== 0 || !hasScreen()) return;
+    e.preventDefault();
+    homePointer = e.pointerId;
+    home.classList.add('hold');
+    homeTimer = setTimeout(() => {
+      cancelHome();
+      if (!net?.send({t:'home'})) return;
+      flash('回到村子', '右邊收購站賣礦・左邊鍛造坊打鎬'); Feel.buzz(40);
+    }, 1000);
+  });
+  // 觸控螢幕會自動捕捉指標，滑出按鈕時不一定派發 pointerleave。
+  home.addEventListener('pointermove', e => {
+    if (e.pointerId !== homePointer) return;
+    const r = home.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) cancelHome(e);
+  });
+  for (const event of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) home.addEventListener(event, cancelHome);
+  function releaseControls() { releaseStick(); cancelHome(); releaseHold(); }
 
   // ---- 靠近礦：像蓋格計數器，越近滴得越快（Android 會跟著輕震）----
-  let prox = -1, lastTick = 0;
-  setInterval(() => { const now = performance.now(); if (!(prox > 0 && prox < 3.5) || dust) return;
-    if (now - lastTick > 140 + prox * 260) { lastTick = now; Feel.play('tick', 1 - prox / 3.5); Feel.buzz(8); } }, 40);
+  let prox = -1, lastTick = 0, proxTimer = null;
+  function setProximity(distance) {
+    prox = distance;
+    if (!(prox > 0 && prox < 3.5)) {
+      clearInterval(proxTimer); proxTimer = null;
+    } else if (proxTimer === null) {
+      proxTimer = setInterval(() => {
+        const now = performance.now();
+        if (document.hidden || dust || now - lastTick <= 140 + prox * 260) return;
+        lastTick = now; Feel.play('tick', 1 - prox / 3.5); Feel.buzz(8);
+      }, 40);
+    }
+  }
 
   // ---- 吹灰：挖到比較稀有的礦時，礦上蓋著一層岩灰。5 秒內對手機吹氣（或手指來回擦）吹乾淨，多拿一顆 ----
-  let dust = null;
+  let dust = null, dustTimer;
   function dustStart(m) {
+    releaseControls();
+    Feel.micStop();
+    $('micOn').disabled = false;
+    $('micOn').textContent = '開啟麥克風吹氣';
     dust = {id:m.id, p:0, t0:performance.now(), last:performance.now(), sent:0, rubX:null, whoosh:0};
     $('dustOre').textContent = (ORE[m.ore] || '礦') + ' 上面蓋著岩灰，吹乾淨多拿一顆';
-    $('micOn').classList.toggle('hidden', Feel.micOn); $('dustBar').style.width = '0%'; $('dust').classList.remove('hidden');
+    $('dustBar').style.width = '0%';
+    $('pad').classList.add('dusting');
+    $('dust').classList.remove('hidden');
+    clearInterval(dustTimer);
+    dustTimer = setInterval(updateDust, 33);
   }
   function dustEnd(ok) {
-    if (!dust) return; net && net.send({t:'blow', id:dust.id, ok});
+    if (!dust) return;
+    clearInterval(dustTimer);
+    const id = dust.id;
+    dust = null;
+    Feel.micStop();
+    net?.send({t:'blow', id, ok});
     if (ok) { Feel.play('clean'); Feel.buzz([20, 30, 20, 30, 120]); flash('吹乾淨了！', '多拿一顆', true); }
-    dust = null; $('dust').classList.add('hidden');
+    $('pad').classList.remove('dusting');
+    $('dust').classList.add('hidden');
   }
-  $('micOn').onclick = async () => { $('micOn').textContent = '開啟中…'; const ok = await Feel.micStart(); $('micOn').textContent = ok ? '麥克風已開' : '麥克風沒開成功：用手指擦'; if (ok) setTimeout(() => $('micOn').classList.add('hidden'), 600); };
+  $('micOn').onclick = async () => {
+    if (!dust) return;
+    const current = dust, button = $('micOn');
+    button.disabled = true;
+    button.textContent = '開啟中…';
+    const ok = await Feel.micStart();
+    if (dust !== current) return;
+    button.textContent = ok ? '麥克風已開' : '無法收音，請用手指擦';
+  };
   $('rub').addEventListener('pointermove', e => { if (!dust) return; if (dust.rubX != null) dust.p += Math.min(40, Math.abs(e.clientX - dust.rubX)) / 1400; dust.rubX = e.clientX; });
-  $('rub').addEventListener('pointerup', () => { if (dust) dust.rubX = null; });
-  setInterval(() => { if (!dust) return; const now = performance.now(), dt = (now - dust.last) / 1000; dust.last = now;
+  for (const event of ['pointerup', 'pointercancel', 'pointerleave']) $('rub').addEventListener(event, () => { if (dust) dust.rubX = null; });
+  function updateDust() {
+    if (!dust) return;
+    const now = performance.now(), dt = (now - dust.last) / 1000; dust.last = now;
     const r = Feel.micRead(); if (r && r.blowing) { dust.p += dt / 1.1; if (now - dust.whoosh > 160) { dust.whoosh = now; Feel.play('whoosh', dust.p); } }
     dust.p = Math.min(1, dust.p); $('dustBar').style.width = Math.round(dust.p * 100) + '%';
     if (now - dust.sent > 100) { dust.sent = now; net && net.send({t:'blowp', id:dust.id, p:+dust.p.toFixed(2)}); }
-    if (dust.p >= 1) dustEnd(true); else if (now - dust.t0 > 5000) dustEnd(false); }, 33);
+    if (dust && (dust.p >= 1 || now - dust.t0 > 5000)) dustEnd(dust.p >= 1);
+  }
 
   // ---- 錄一段原始感測傳給電腦（調手勢門檻用）----
-  $('rec').onclick = () => { rec = []; rec.t0 = performance.now(); $('rec').textContent = '錄製中…請揮幾下'; };
-  function stopRec() { const data = rec; rec = null; $('rec').textContent = '錄 5 秒動作傳到電腦'; for (let i = 0; i < data.length; i += 80) net && net.send({t:'rec', part:i / 80, last:i + 80 >= data.length, d:data.slice(i, i + 80)}); flash('已傳到電腦', `${data.length} 筆感測`); }
+  let recTimer;
+  $('rec').onclick = () => {
+    if (rec || !hasScreen()) return;
+    rec = []; rec.t0 = performance.now();
+    $('rec').textContent = '錄製中…請揮幾下';
+    recTimer = setTimeout(stopRec, 5000);
+  };
+  function stopRec(send = true) {
+    if (!rec) return;
+    clearTimeout(recTimer);
+    const data = rec; rec = null;
+    $('rec').textContent = '錄 5 秒動作傳到電腦';
+    if (!send) return;
+    if (!data.length) { flash('沒有感測資料', '請檢查動作感測權限'); return; }
+    for (let i = 0; i < data.length; i += 40) {
+      if (!net?.send({t:'rec', part:i / 40, last:i + 40 >= data.length, d:data.slice(i, i + 40)})) return;
+    }
+    flash('已傳到電腦', `${data.length} 筆感測`);
+  }
 
   // 測試用：讓自動測試直接灌感測資料
-  window.__phone = {markGyro:() => { gotOrient = true; }, get q0() { return q0; }, rel:() => qNow && q0 ? qmul(qinv(q0), qNow) : null, orient:(a, b, g) => { gotOrient = true; orient = {a, b, g, ok:true}; qNow = quatOf(a, b, g); if (!q0) calibrate(); lastLook = 0; sendLook(performance.now()); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }, get dust() { return dust; }, get prox() { return prox; }, get panel() { return ST; }};
+  window.__phone = {markGyro:() => { gotOrient = true; }, get q0() { return q0; }, rel:() => qNow && q0 ? qmul(qinv(q0), qNow) : null, orient:(a, b, g) => { lastLook = 0; onOrientation({alpha:a, beta:b, gamma:g}); }, freeze:ms => { freezeUntil = performance.now() + ms; }, feed: arr => { const b = performance.now() - (arr[0] ? arr[0].t : 0) + 400; arr.forEach(s => onMotion({__t:b + s.t, accelerationIncludingGravity:{x:s.ax, y:s.ay, z:s.az}, rotationRate:{beta:s.rx, gamma:s.ry, alpha:s.rz}})); }, get net() { return net; }, get dust() { return dust; }, get prox() { return prox; }, get panel() { return ST; }};
 })();

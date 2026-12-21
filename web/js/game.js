@@ -1,6 +1,14 @@
 // 電腦螢幕端：第一人稱礦坑。手機是礦鎬（WebSocket 收手勢），也可以用鍵盤滑鼠玩。
 (() => {
   const T = THREE, $ = id => document.getElementById(id);
+  // Safari 私密瀏覽或禁止網站儲存時仍可玩本次連線。
+  function storage(type) {
+    return {
+      getItem(key) { try { return window[type].getItem(key); } catch { return null; } },
+      setItem(key, value) { try { window[type].setItem(key, value); return true; } catch { return false; } }
+    };
+  }
+  const local = storage('localStorage'), tab = storage('sessionStorage');
   // ---- 畫面 ----
   let renderer;
   try { renderer = new T.WebGLRenderer({canvas:$('c'), antialias:false, powerPreference:'high-performance'}); }
@@ -9,11 +17,33 @@
     return;
   }
   // Keep the overlay at CSS resolution. Limit WebGL pixel cost on high-DPI and 4K displays.
-  const lite = new URLSearchParams(location.search).get('quality') === 'lite';
+  const quality = new URLSearchParams(location.search).get('quality');
+  const fixedQuality = quality === 'lite' || quality === 'high';
+  let pixels = quality === 'lite' ? 1280 * 720 : 1920 * 1080;
+  let sampleAt = 0, frameCount = 0, fastWindows = 0, measuring = false;
   function sizeCanvas() {
-    const limit = lite ? 1280 * 720 : 1920 * 1080;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1, Math.sqrt(limit / (innerWidth * innerHeight))));
-    renderer.setSize(innerWidth, innerHeight);
+    const w = $('c').clientWidth || innerWidth, h = $('c').clientHeight || innerHeight;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1, Math.sqrt(pixels / (w * h))));
+    renderer.setSize(w, h, false);
+  }
+  // 自動畫質只調整 3D 畫布，字體、手勢及世界取樣維持原樣。連續順暢才升級。
+  function adaptResolution(now) {
+    if (fixedQuality || measuring || fixedT !== null || document.hidden || !sampleAt || now - sampleAt > 3000) {
+      sampleAt = now; frameCount = fastWindows = 0; return;
+    }
+    frameCount++;
+    if (now - sampleAt < 1400) return;
+    const fps = frameCount * 1000 / (now - sampleAt);
+    fastWindows = fps > 57 ? fastWindows + 1 : 0;
+    frameCount = 0; sampleAt = now;
+    const area = $('c').clientWidth * $('c').clientHeight;
+    const before = Math.min(pixels, area);
+    if (fps < 46 && before > 960 * 540) pixels = Math.max(960 * 540, Math.round(before * .72));
+    if (fastWindows >= 5 && pixels < area) {
+      pixels = Math.min(1920 * 1080, Math.ceil(pixels * 1.21));
+      fastWindows = 0;
+    }
+    if (before !== Math.min(pixels, area)) sizeCanvas();
   }
   sizeCanvas();
   const scene = new T.Scene();
@@ -55,7 +85,7 @@
       else if (P.ground && !bodyHit(nx, P.pos.y + 0.45, nz)) { P.pos.x = nx; P.pos.z = nz; P.pos.y += 0.45; }   // 爬上小台階（鏡頭高度另外平滑，不會一跳）
       else P.hv[ax] = 0; }   // 撞牆：這個方向的速度歸零（沿著牆滑）
     const wasGround = P.ground;
-    P.vel.y -= 22 * dt; if (k.Space && P.ground) { P.vel.y = 6.5; P.ground = false; }
+    P.vel.y -= 22 * dt; if (!P.lock && k.Space && P.ground) { P.vel.y = 6.5; P.ground = false; }
     let ny = P.pos.y + P.vel.y * dt; P.ground = false;
     // 找地面：在 [lo, hi] 之間二分到 5 mm（以前用 4 cm 一格往上推，每幀上下抖，畫面會一直晃）
     const surface = (lo, hi) => { for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (solidAt(P.pos.x, m, P.pos.z)) lo = m; else hi = m; } return hi; };
@@ -87,7 +117,7 @@
   // 手機姿態（相對於「歸零」時的方向）：瞄準和礦鎬都跟著它
   const aim = {q:new T.Quaternion(), tq:new T.Quaternion(), at:0, frozen:false, base:Math.PI, yawT:Math.PI, pitchT:0};
   let recoil = 0;
-  const phoneLive = () => performance.now() - aim.at < 1500;
+  const phoneLive = () => aim.at > 0 && performance.now() - aim.at < 1500;
   const DZ = 0.6;   // 手機左右偏 ±34° 內：畫面直接跟著轉；超過就持續往那邊轉（可以轉一整圈）
   // 視角鎖：只在「真的在揮鎬」時鎖。判斷交給手機（它直接讀陀螺儀，>250°/s 才算揮；看四周轉不到這麼快）。
   // 以前用螢幕這邊收到訊息的間隔算速度：網路一抖，兩包同時到，速度就被算得超大，連慢慢抬頭看都會被鎖住 → 上下看很卡。
@@ -264,6 +294,8 @@
     const pr = $('prog'); pr.style.setProperty('--p', prog); pr.style.setProperty('--c', '#' + ORE[t].hex.toString(16).padStart(6, '0')); pr.dataset.v = Math.round(prog * 100) + '%'; pr.classList.add('on'); clearTimeout(pr._t); pr._t = setTimeout(() => pr.classList.remove('on'), 2500);
   }
   function strike(sw) {
+    if (!W || fui.step) return;
+    if (digs?.full) { toast('待同步紀錄已滿，連線恢復後再挖', 0xffb347); return; }
     // 用手機的時候：打擊方向＝揮之前瞄的方向（視角目標），不是揮到一半鏡頭還在回彈的方向
     const aimNow = () => phoneLive() ? new T.Vector3(0, 0, -1).applyEuler(new T.Euler(aim.pitchT, aim.yawT, 0, 'YXZ')) : aimDir();
     const o = cam.getWorldPosition(new T.Vector3()); let hit = sw.hitP ? {p:sw.hitP.clone()} : W.raycast(o, aimNow(), 4.4), dir = sw.hitD ? sw.hitD.clone() : aimNow(), snapB = null, pwB = 1, hardOre = false;
@@ -302,11 +334,11 @@
     const minY = P.pos.y + 0.3;
     if (pts[0].y > P.pos.y + 0.9) pts.splice(1, 0, new T.Vector3(pts[0].x, minY, pts[0].z));
     pts.forEach((c, i) => { if (c.y < minY) c.y = minY; c.set(q2(c.x), q2(c.y), q2(c.z)); const ri = W.carve(c, q2(R), pwF, ry);
-      if (ri.solid) shareCarve(c, q2(R), pwF, ry, ri.mined);
+      if (ri.solid) shareCarve(c, q2(R), pwF, ry);
       r.solid += ri.solid; r.hard += ri.hard; ri.mined.forEach((v, t) => r.mined[t] += v); });
     if (r.solid) tut.dug = true;
     if (snapB && !r.solid && !r.hard) { deadBlobs.add(blobKey(snapB)); glintT = 0; }   // 這顆礦挖不到：馬上換下一個閃光
-    mySwing = 1; window.__strikes = (window.__strikes || 0) + 1; (window.__strikeT = window.__strikeT || []).push([Math.round(performance.now()), sw.kind, sw.dir]); window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined, feet:+P.pos.y.toFixed(2), pts:pts.map(c => +c.y.toFixed(2)), blob:snapB ? [+snapB.y.toFixed(2), +snapB.rad.toFixed(2), +new T.Vector3(snapB.x, snapB.y, snapB.z).distanceTo(P.pos).toFixed(2)] : null};
+    mySwing = 1; window.__strikes = (window.__strikes || 0) + 1; (window.__strikeT = window.__strikeT || []).push([Math.round(performance.now()), sw.kind, sw.dir]); if (window.__strikeT.length > 256) window.__strikeT.shift(); window.__lastStrike = {snap:!!snapB, n:pts.length, pw:pwF, solid:r.solid, mined:r.mined, feet:+P.pos.y.toFixed(2), pts:pts.map(c => +c.y.toFixed(2)), blob:snapB ? [+snapB.y.toFixed(2), +snapB.rad.toFixed(2), +new T.Vector3(snapB.x, snapB.y, snapB.z).distanceTo(P.pos).toFixed(2)] : null};
     impact(hit.p, dir, s, broke);
     burst(hit.p, r, s);
     let got = 0, gotT = 0;
@@ -315,8 +347,8 @@
     const [near, nt] = W.oreProx(hit.p.x, hit.p.y, hit.p.z);
     sfx('hit', s);
     if (got) { toast(`${ORE[gotT].name} +${got}`, ORE[gotT].hex); sfx('ore'); renderBag(); tut.ore = true;
-      if (gotT >= 2 && phoneLive() && !dust && !WI.online) startDust(gotT); }   // 連線時岩灰由伺服器發（ack 裡的 dust）   // 比較稀有的礦（翠晶以上）上面蓋著岩灰：手機吹氣吹乾淨多拿一顆
-    else if (prog != null && !broke) { sfx('crack', prog); toast(`${ORE[snapB.t].name}・裂開 ${Math.round(prog * 100)}%${s < 0.45 ? '（劈快一點，一下裂更多）' : ''}`, ORE[snapB.t].hex); }
+      if (gotT >= 2 && padOn && !dust && !WI.online) startDust(gotT); }   // 連線時岩灰由伺服器發（ack 裡的 dust）   // 比較稀有的礦（翠晶以上）上面蓋著岩灰：手機吹氣吹乾淨多拿一顆
+    else if (prog != null && !broke) { sfx('crack', prog); toast(`${ORE[snapB.t].name}・裂開 ${Math.round(prog * 100)}%${s < 0.45 ? '（對準裂痕再試一次）' : ''}`, ORE[snapB.t].hex); }
     else if (hardOre) { const nb = snapGlint(o, aimNow()), t = nb && nb.b ? nb.b.t : 3; toast(`${ORE[t].name}太硬了：要${t >= 4 ? '熔晶鎬' : '翠晶鎬'}以上才挖得動（到大廳鍛造坊打一把）`, ORE[t].hex); sfx('clank'); }
     else if (r.hard) { toast('底岩，挖不動', 0x8fa6c4); sfx('clank'); }
     else if (!r.solid) { toast('地面挖不下去：往前面的岩壁挖', 0x8fa6c4); sfx('clank'); }
@@ -399,25 +431,90 @@
   function toast(txt, hex) { const el = $('toast'); el.textContent = txt; el.style.color = '#' + (hex || 0xe8f6ff).toString(16).padStart(6, '0'); el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 1400); }
 
   // ---- 配對：房間碼＋QR code ----
-  const code = sessionStorage.getItem('room') || Link.newCode(); sessionStorage.setItem('room', code);
+  const savedRoom = tab.getItem('room');
+  const code = /^[A-Z0-9]{4,8}$/.test(savedRoom || '') ? savedRoom : Link.newCode(6);
+  tab.setItem('room', code);
   const padURL = `${location.origin}/p/${code}`;
   $('code').textContent = code; $('url').textContent = padURL.replace(/^https?:\/\//, '');
   try { const q = qrcode(0, 'M'); q.addData(padURL); q.make(); $('qr').innerHTML = q.createSvgTag({cellSize:4, margin:0, scalable:true}); }
   catch (e) { $('qr').innerHTML = '<div class="noqr">（QR code 載入失敗，請手動輸入網址）</div>'; }
-  let padOn = false, lookTarget = null;
-  const net = Link.link(code, 'screen', onMsg, st => { if (st !== 'open') setPad(false); });
-  function setPad(on) { padOn = on; $('link').textContent = on ? '手機已連線' : '手機未連線'; $('link').className = 'chip' + (on ? ' ok' : ''); if (on) { $('pair').classList.add('hidden'); toast('手機已連線・揮下去試試', 0x3ef2d0); } }
+  let padOn = false, lookTarget = null, padEpoch = 0, moveExpiry = 0;
+  const net = Link.link(code, 'screen', onMsg, st => {
+    const online = st === 'open', replaced = st === 'replaced';
+    if (!online) setPad(false);
+    if (replaced) tab.setItem('room', '');
+    const localOnly = ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+    $('pairStatus').textContent = replaced ? '配對碼已被其他螢幕使用，請重新整理' :
+      !online ? '正在重新連接配對伺服器…' :
+      localOnly ? '本機測試中。手機請使用同一網路的電腦 IP 或 HTTPS 網址。' :
+      '配對已就緒';
+    $('pairStatus').className = online ? 'ok' : 'bad';
+  });
+  for (const art of ['moss','dusk']) {
+    const url = new URL(location.href);
+    const current = url.searchParams.get('art') === 'dusk' ? 'dusk' : 'moss';
+    url.searchParams.set('art', art);
+    $(art).href = url.href;
+    if (art === current) $(art).setAttribute('aria-current','true');
+  }
+  $('copyInvite').onclick = async () => {
+    const btn = $('copyInvite');
+    try {
+      await navigator.clipboard.writeText(padURL);
+      btn.textContent = '已複製';
+    } catch {
+      const selection = getSelection();
+      selection.selectAllChildren($('url'));
+      btn.textContent = '請手動複製';
+    }
+    setTimeout(() => { btn.textContent = '複製連結'; }, 2200);
+  };
+  function stopMotion() {
+    moveExpiry = 0;
+    P.move = P.strafe = P.turn = P.tv = 0;
+    P.hv?.set(0, 0, 0);
+    lookTarget = null;
+    ctl.stickX = ctl.stickY = 0;
+    ctl.holdBtn = false;
+  }
+  function setPad(on) {
+    if (padOn) {
+      padEpoch++;
+      stopMotion();
+      aim.at = aim.holdUntil = vr.blockUntil = 0;
+      aim.low = aim.armed = aim.holdOn = aim.frozen = false;
+      aim.tq.identity(); aim.q.identity();
+      hist.length = 0;
+      vr.prevQ = vr.reach = null;
+      swing = null;
+      if (!on) toast('手機已斷線，可用鍵盤繼續，按 P 重新配對', 0xffb347);
+    }
+    padOn = on;
+    $('link').textContent = on ? '手機已連線' : '手機配對 · P';
+    $('link').className = 'chip' + (on ? ' ok' : '');
+    if (on) {
+      $('pair').classList.add('hidden');
+      if (document.pointerLockElement) document.exitPointerLock();
+      lookBase.yaw = P.yaw; lookBase.pitch = P.pitch;
+      tellPhone();
+      toast('手機已連線，請握穩並留出揮動空間', 0x3ef2d0);
+    }
+    updateControls();
+  }
   const lookBase = {yaw:P.yaw, pitch:P.pitch}; let recBuf = [];
   function onMsg(m) {
+    // 新版搖桿會續送按住狀態。即使 TCP 尚未回報中斷也要停止移動。
+    if (m.t === 'move') moveExpiry = m.held ? performance.now() + 1250 : 0;
     if (m.t === 'hello') setPad(!!m.peer);
-    else if (m.t === 'peer' && m.role === 'pad') { setPad(m.on); if (m.on) { lookBase.yaw = P.yaw; lookBase.pitch = 0; setTimeout(tellPhone, 300); } }
+    else if (m.t === 'peer' && m.role === 'pad') setPad(m.on);
+    else if (menuOpen() && padOn && ['act','move','g','q','turn','look','home'].includes(m.t)) return;
     else if (m.t === 'blowp' && dust && m.id === dust.id) $('dustBar').style.width = Math.round(Math.max(0, Math.min(1, +m.p || 0)) * 100) + '%';
     else if (m.t === 'blow' && dust && m.id === dust.id && WI.online) worldNet.send({t:'blow', id:m.id, ok:!!m.ok});   // 伺服器決定給不給
     else if (m.t === 'blow' && dust && m.id === dust.id) { const t = dust.t; dust = null; $('dust').classList.add('hidden');
       if (m.ok) { bag[t] += 1; renderBag(); toast(`吹乾淨了！${ORE[t].name} +1`, ORE[t].hex); sfx('ore'); } else toast('岩灰沒吹掉，這顆就算了', 0x8fa6c4); }
-    else if (m.t === 'home') { P.pos.set(0, 0.05, 6); P.vel.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; P.pitch = aim.pitchT = 0; eyeY = null; toast('回到村子：右邊收購站賣礦、左邊鍛造坊打鎬', 0x3ef2d0); tut.home = true; }
-    else if (m.t === 'weak') toast('再用力一點：從肩膀高度往下劈', 0xffd678);
-    else if (m.t === 'name' && typeof m.name === 'string' && m.name.trim()) { const nm = m.name.trim().slice(0, 12); if (nm !== localStorage.getItem('name')) { localStorage.setItem('name', nm); if (WI.online) worldNet.send({t:'hello', pid:PID, name:nm}); } }
+    else if (m.t === 'home' && !fui.step) { stopMotion(); padEpoch++; P.pos.set(0, 0.05, 6); P.vel.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; P.pitch = aim.pitchT = 0; eyeY = null; toast('回到村子：右邊收購站賣礦、左邊鍛造坊打鎬', 0x3ef2d0); tut.home = true; }
+    else if (m.t === 'weak') toast('走近岩壁，握緊手機、小幅揮動', 0xffd678);
+    else if (m.t === 'name' && typeof m.name === 'string' && m.name.trim()) { const nm = m.name.trim().slice(0, 12); if (nm !== local.getItem('name')) { local.setItem('name', nm); if (WI.online) worldNet.send({t:'hello', pid:PID, name:nm}); } }
     else if (m.t === 'act' && m.a === 'region') goRegion();
     else if (m.t === 'act') act(m);
     else if (m.t === 'g' && fui.step) forgeGesture(m);   // 鍛造中：劈＝錘一下
@@ -425,14 +522,14 @@
       // 手機當礦鎬時，礦鎬已經跟著手在動了：直接在這一刻命中，不再播固定動畫
       if (phoneLive()) { const t0 = performance.now(); vr.lastG = t0; startHold(t0); aim.holdUntil = Math.max(aim.holdUntil || 0, t0 + 200); aim.armed = true;   // 揮了：鎖視角到手舉回來
         // VR：要鎬尖真的碰到岩面才算。揮了 0.4 秒都沒碰到 → 提示走近（準星會告訴你搆不搆得到）
-        const R0 = vr.reach && {p:vr.reach.p.clone(), glint:vr.reach.glint}, q0 = aim.tq.clone();
+        const R0 = vr.reach && {p:vr.reach.p.clone(), glint:vr.reach.glint}, epoch = padEpoch;
         // 手機判定有劈、準星也在搆得到的地方，但這邊的碰撞沒抓到（網路延遲讓姿態跳太大步）：照準星的位置補一下
-        setTimeout(() => { if (vr.contactAt < t0 && R0 && !fui.step && !(R0.p.y < P.pos.y + 0.15 && !R0.glint)) { vr.contactAt = performance.now(); vr.armed = false; vr.lastHit = R0.p.clone();
+        setTimeout(() => { if (epoch === padEpoch && vr.contactAt < t0 && R0 && !fui.step && !(R0.p.y < P.pos.y + 0.15 && !R0.glint)) { vr.contactAt = performance.now(); vr.armed = false; vr.lastHit = R0.p.clone();
           strike({kind:'swing', dir:'down', s, hitP:R0.p, hitD:R0.p.clone().sub(cam.position).normalize()}); } }, 160);
-        setTimeout(() => { if (vr.contactAt < t0 && !fui.step) { sfx('woosh'); toast(vr.reach ? '揮空了：鎬尖沒碰到，對準一點' : '揮空了：鎬尖搆不到岩壁，再走近一步', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); } }, 420); }
+        setTimeout(() => { if (epoch === padEpoch && vr.contactAt < t0 && !fui.step) { sfx('woosh'); toast(vr.reach ? '揮空了：鎬尖沒碰到，對準一點' : '揮空了：鎬尖搆不到岩壁，再走近一步', 0x8fa6c4); net && net.send({t:'hit', ore:0, miss:true}); } }, 420); }
       else if (startSwing(kind, dir, s)) sfx('woosh'); }
     else if (m.t === 'look' && isFinite(m.y)) lookTarget = {yaw:lookBase.yaw + m.y * Math.PI / 180, pitch:0};
-    else if (m.t === 'move' && fui.step) { ctl.stickX = +m.x || 0; ctl.stickY = +m.y || 0; }   // 鍛造中：搖桿拿來控制鍛造（沒陀螺儀時）
+    else if (m.t === 'move' && fui.step) { ctl.mouse = null; ctl.stickX = +m.x || 0; ctl.stickY = +m.y || 0; }   // 鍛造中：搖桿拿來控制鍛造（沒陀螺儀時）
     else if (m.t === 'move') { const c = v => Math.max(-1, Math.min(1, +v || 0)); if ('x' in m || 'y' in m) { P.move = c(m.y); P.turn = c(m.x); P.strafe = 0; /* 搖桿左右＝轉向，不橫移 */ } else { P.move = c(m.f); P.strafe = 0; } }
     else if (m.t === 'turn' && isFinite(m.dx)) { lookTarget = null; P.yaw -= Math.max(-30, Math.min(30, m.dx)) * Math.PI / 180; P.pitch = 0; lookBase.yaw = P.yaw; }   // 只轉左右，不抬頭低頭
     else if (m.t === 'recenter') { lookTarget = null; P.pitch = 0; lookBase.yaw = P.yaw; lookBase.pitch = 0; aim.base = aim.yawT = P.yaw; aim.pitchT = 0; aim.q.identity(); aim.tq.identity(); toast('視角歸零', 0x3ef2d0); }
@@ -442,27 +539,55 @@
       if (m.f) { startHold(now); aim.holdUntil = now + 200; }
       aim.frozen = holding(now);
       aim.tq.copy(nq); aim.at = now; lookTarget = null; onHandQ(nq, +m.ts || now); }
-    else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; recBuf = recBuf.concat(m.d); if (m.last) saveRec(recBuf); }
+    else if (m.t === 'rec' && Array.isArray(m.d)) { if (m.part === 0) recBuf = []; if (recBuf.length + m.d.length <= 3600) recBuf.push(...m.d); if (m.last && new URLSearchParams(location.search).get('debug') === '1') saveRec(recBuf); }
   }
-  function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
+  function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
 
   // ---- 鍵盤滑鼠 ----
-  $('kb').onclick = () => { tut.kb = true; $('pair').classList.add('hidden'); $('c').requestPointerLock && $('c').requestPointerLock(); };
-  $('c').addEventListener('click', () => { if (document.pointerLockElement !== $('c') && $('pair').classList.contains('hidden') && !padOn) $('c').requestPointerLock && $('c').requestPointerLock(); });
-  addEventListener('keydown', e => { P.keys[e.code] = true; if (e.code === 'KeyP') $('pair').classList.toggle('hidden');
-    if (e.repeat) return;
+  const menuOpen = () => !$('pair').classList.contains('hidden');
+  let guideMin, dragging = false;
+  function resetKeys() {
+    P.keys = {}; dragging = false;
+    ctl.mouseDown = false; ctl.mouse = null;
+  }
+  function showPair(open) {
+    if (fui.step) act({a:'pause'});
+    if (open && document.pointerLockElement) document.exitPointerLock();
+    resetKeys(); stopMotion(); padEpoch++; swing = null; vr.prevQ = null;
+    $('pair').classList.toggle('hidden', !open);
+  }
+  function capturePointer() {
+    if (document.pointerLockElement || padOn || menuOpen() || fui.step) return;
+    try { $('c').requestPointerLock?.()?.catch?.(() => {}); } catch {}
+  }
+  $('link').onclick = () => showPair(true);
+  $('kb').onclick = () => { tut.kb = true; showPair(false); capturePointer(); };
+  $('c').addEventListener('click', capturePointer);
+  addEventListener('blur', resetKeys);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { resetKeys(); stopMotion(); } });
+  addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    if (e.code === 'KeyP') { showPair(!menuOpen()); return; }
+    if (menuOpen()) {
+      if (e.code === 'Escape') { tut.kb = true; showPair(false); }
+      return;
+    }
+    if (e.code === 'Space') e.preventDefault();
+    P.keys[e.code] = true;
     if (e.code === 'Escape') { if (fui.step) act({a:'pause'}); else if (panelOpen) act({a:'close'}); }
     // E：在站點旁邊時，滑鼠被鎖住（在轉視角）就先放開滑鼠讓你點面板；已經放開就開關面板
     if (e.code === 'KeyE' && station.kind && !fui.step) { if (document.pointerLockElement && panelOpen) document.exitPointerLock(); else { panelOpen = !panelOpen; if (panelOpen && document.pointerLockElement) document.exitPointerLock(); } renderPCPanel(); tellPhone(); }
-    if (e.code === 'KeyH' && !fui.step) { P.pos.set(0, 0.05, 6); P.hv && P.hv.set(0, 0, 0); P.yaw = aim.base = aim.yawT = Math.PI; eyeY = null; toast('回到村子：右邊收購站賣礦、左邊鍛造坊打鎬', 0x3ef2d0); tut.home = true; }
+    if (e.code === 'KeyH' && !fui.step) onMsg({t:'home'});
     if (e.code === 'Space' && fui.step === 'hammer') { e.preventDefault(); forgeGesture({s:0.65}); }
-    if (e.code === 'KeyG') $('guide').classList.toggle('min'); });
+    if (e.code === 'KeyG') guideMin = $('guide').classList.toggle('min'); });
   addEventListener('keyup', e => { P.keys[e.code] = false; });
-  addEventListener('mousemove', e => { if (document.pointerLockElement === $('c')) { P.yaw -= e.movementX * 0.0022; P.pitch = Math.max(-1.3, Math.min(1.3, P.pitch - e.movementY * 0.0022)); } });
-  addEventListener('mousemove', e => { if (fui.step) ctl.mouse = Math.max(-1, Math.min(1, (e.clientX / innerWidth - 0.5) * 2.4)); });
+  addEventListener('mousemove', e => { if (!fui.step && !menuOpen() && (document.pointerLockElement === $('c') || dragging)) { P.yaw -= e.movementX * 0.0022; P.pitch = Math.max(-1.3, Math.min(1.3, P.pitch - e.movementY * 0.0022)); } });
+  addEventListener('mousemove', e => { if (fui.step && e.target === $('forgeCv')) ctl.mouse = Math.max(-1, Math.min(1, (e.clientX / $('forgeCv').clientWidth - 0.5) * 2.4)); });
   addEventListener('mousedown', e => { if (fui.step && e.target === $('forgeCv')) { ctl.mouseDown = true; if (fui.step === 'hammer') forgeGesture({s:0.65}); } });
-  addEventListener('mouseup', () => { ctl.mouseDown = false; });
-  addEventListener('mousedown', e => { if (document.pointerLockElement !== $('c')) return; if (startSwing(e.button === 2 ? 'jab' : 'swing', 'down', 0.75)) sfx('woosh'); });
+  addEventListener('mouseup', () => { dragging = ctl.mouseDown = false; });
+  addEventListener('mousedown', e => { if (fui.step || menuOpen() || e.target !== $('c') || !W) return;
+    dragging = !document.pointerLockElement;
+    if (startSwing(e.button === 2 ? 'jab' : 'swing', 'down', 0.75)) sfx('woosh'); });
   addEventListener('contextmenu', e => e.preventDefault());
 
   // ---- 引導：岩壁上的金色閃光（附近有礦）、指向最近閃光的箭頭、左側步驟提示 ----
@@ -494,16 +619,31 @@
     sendProx();
     if (dust && performance.now() > dust.until) { dust = null; $('dust').classList.add('hidden'); }
   }
-  const STEPS = [
-    ['連線', '手機掃 QR code 連線，或按「先用鍵盤滑鼠玩」'],
-    ['走過去', '跟著金色箭頭，用搖桿走到岩壁上一閃一閃的地方'],
-    ['對準', '站到岩壁前一步，轉手機讓準星（鎬尖會碰到的地方）落在閃光上，準星會變金色'],
-    ['劈下去', '手機像拿著鎬，往前劈下去，鎬尖碰到才挖得動；劈越快裂越多'],
-    ['挖到礦', '礦裂到 100% 就會碎開掉進背包'],
-    ['回村', '按住手機的「回村」1 秒，回到村子（收購站、鍛造坊）'],
-    ['賣礦', '走到右邊的收購站，在手機上把礦賣掉換金幣'],
-    ['鍛造', '走到左邊的鍛造坊，用礦和金幣打一把更好的鎬'],
-  ];
+  function updateControls() {
+    const mode = phoneLive() ? 'gyro' : padOn ? 'stick' : 'pc';
+    if (document.body.dataset.controls === mode) return;
+    document.body.dataset.controls = mode;
+    $('sub').textContent = {pc:'鍵盤與滑鼠', stick:'手機觸控', gyro:'手機體感'}[mode];
+    $('hint').textContent = {
+      pc:'WASD 移動　左鍵揮鎬　右鍵鑿岩　空白鍵跳躍　E 站點　H 回村　G 指引',
+      stick:'搖桿移動與轉向　對準閃光再點揮鎬　長按回村',
+      gyro:'搖桿移動　準星金色代表礦脈　走近岩壁輕揮　視角偏移時按歸零'
+    }[mode];
+    renderPCPanel();
+  }
+  function guideSteps() {
+    const pc = !padOn, gyro = phoneLive();
+    return [
+      ['出發', '掃碼連接手機或用鍵鼠遊玩'],
+      ['靠近', `跟著金色箭頭，${pc ? '按 WASD' : '推動搖桿'}走到岩壁前`],
+      ['瞄準', '讓準星對準岩壁的金色閃光'],
+      ['揮鎬', pc ? '按左鍵揮鎬，右鍵鑿岩' : gyro ? '握緊手機，小幅揮動讓鎬尖碰到岩壁' : '點手機上的揮鎬按鈕'],
+      ['採礦', '重複敲擊，直到裂痕達到 100%'],
+      ['回村', pc ? '按 H 回到村子' : '按住手機上的「回村」一秒'],
+      ['賣礦', '到右邊的收購站換金幣'],
+      ['鍛造', '到左邊的鍛造坊打造新鎬']
+    ];
+  }
   let stepsKey = '';
   function stepGuide(dt) {
     if ((glintT -= dt) <= 0) { glintT = 0.4; updateGlints(); }
@@ -512,11 +652,11 @@
     if (nearest && nearest.d < 3.8) tut.near = true;
     const sold = ME && ME.sold > 0, forged = ME && ME.pick && ME.pick.tier > 0;
     const done = [padOn || tut.kb, tut.near || tut.dug, tut.aimed || tut.dug, tut.dug, tut.ore, tut.home || sold || forged, sold || forged, forged], cur = done.indexOf(false);
-    const key = done.join() + cur;
-    if (key !== stepsKey) { stepsKey = key; $('steps').innerHTML = STEPS.map(([t, d], i) => `<li class="${done[i] ? 'done' : i === cur ? 'now' : ''}"><b>${t}</b>・${d}</li>`).join('');
+    const key = done.join() + cur + document.body.dataset.controls;
+    if (key !== stepsKey) { stepsKey = key; $('steps').innerHTML = guideSteps().map(([t, d], i) => `<li class="${done[i] ? 'done' : i === cur ? 'now' : ''}"><span><b>${t}</b>・${d}</span></li>`).join('');
       if (cur < 0 && !tut.doneAt) { tut.doneAt = clock; toast('全部學會了！挖更深、鍛更好的鎬', 0xffd678); }
-      if (cur === 5 && !tut.homeHint) { tut.homeHint = true; setTimeout(() => toast('挖到礦了！按住手機的「回村」可以回去賣礦、鍛造', 0xffd678), 1600); } }
-    $('guide').classList.toggle('min', tut.doneAt && clock - tut.doneAt > 6);
+      if (cur === 5 && !tut.homeHint) { tut.homeHint = true; setTimeout(() => toast(padOn ? '按住手機的「回村」回去賣礦、鍛造' : '按 H 回村賣礦、鍛造', 0xffd678), 1600); } }
+    $('guide').classList.toggle('min', guideMin ?? (tut.doneAt && clock - tut.doneAt > 6));
     // 箭頭：最近的閃光不在畫面中間附近、或還很遠時，在螢幕邊緣指向它
     const ar = $('arrow');
     if (!nearest) { ar.classList.remove('on'); return; }
@@ -536,65 +676,123 @@
     const v = new T.Vector3(0, 1.5, 10).project(cam), behind = v.z > 1; let x = behind ? -v.x : v.x, y = behind ? -v.y : v.y; const L = Math.hypot(x, y) || 1;
     const onScreen = !behind && Math.abs(v.x) < 0.8 && Math.abs(v.y) < 0.8, R = Math.min(innerWidth, innerHeight) * 0.36, sx = onScreen ? v.x * innerWidth / 2 : x / L * R, sy = Math.min(innerHeight / 2 - 110, onScreen ? -v.y * innerHeight / 2 : -y / L * R);
     ar.style.transform = `translate(${sx}px, ${sy}px)`; ar.querySelector('i').style.transform = `rotate(${Math.atan2(sy, sx) + Math.PI / 2}rad)`;
-    ar.querySelector('span').textContent = `村子・${d.toFixed(0)} m${has ? '・手機按住「回村」' : ''}`; ar.classList.add('on');
+    ar.querySelector('span').textContent = `村子・${d.toFixed(0)} m${has ? (padOn ? '・按住「回村」' : '・H 回村') : ''}`; ar.classList.add('on');
   }
   // 村子的光柱：遠遠就看得到村子在哪
   function beacon(x, y, z, color) { const m = new T.Mesh(new T.CylinderGeometry(0.35, 0.6, 40, 12, 1, true), new T.MeshBasicMaterial({color, transparent:true, opacity:0.18, blending:T.AdditiveBlending, depthWrite:false, side:T.DoubleSide})); m.position.set(x, y + 20, z); scene.add(m); return m; }
 
   // ---- 全服共用的世界：種子＋挖掘紀錄（見 docs/protocol.md「世界」）----
   const WORLD_ID = ((new URLSearchParams(location.search).get('world')) || 'w1').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32) || 'w1';
-  const WI = {online:false, seed:0, n:0, mined:[0, 0, 0, 0, 0], players:0, applied:0}, pending = [];
-  function replayFlat(c, from = 0) { for (let i = from * 6; i + 5 < c.length; i += 6) W.replay(new T.Vector3(c[i], c[i + 1], c[i + 2]), c[i + 3], c[i + 4], c[i + 5]); }
-  function boot(seed) { W = MineWorld.makeWorld(scene, {seed}); for (const [c, from] of pending) replayFlat(c, from); pending.length = 0; W.stream(P.pos, 1e9); renderWorld(); buildStations(); }
-  function applyLog(c, firstIndex) {        // 只套用還沒套過的（重連時伺服器會整份重送）
-    const n = c.length / 6, skip = Math.max(0, WI.applied - firstIndex); if (skip >= n) return;
-    if (W) replayFlat(c, skip); else pending.push([c, skip]); WI.applied = firstIndex + n;
+  const WI = {online:false, conn:false, seed:0, n:0, mined:[0, 0, 0, 0, 0], players:0, applied:0};
+  let digs, recent, ready = false;
+  const pending = [];
+  function boot(seed) {
+    W = MineWorld.makeWorld(scene, {seed});
+    buildStations();
+    // 先補齊大廳周邊，避免第一幀看到區塊間的空隙。
+    if (!WI.online) W.stream(P.pos, 37);
+    renderWorld();
+  }
+  function applyLog(c, first, skip) {
+    if (!WI.conn) { pending.push([c, first]); return; }
+    for (let i = Math.max(0, WI.applied - first) * 6; i + 5 < c.length; i += 6) {
+      const n = first + i / 6 + 1;
+      if (!skip?.has(n)) W.restore({x:c[i], y:c[i+1], z:c[i+2]}, c[i+3], c[i+4], c[i+5]);
+      WI.applied = n;
+    }
+  }
+  function syncWorld() {
+    if (WI.conn || !ready || !recent) return;
+    const cold = !W;
+    if (cold) boot(WI.seed);
+    WI.conn = true;
+    digs.reconcile(recent, (skip, saved) => {
+      for (const [c, first] of pending) applyLog(c, first, skip);
+      pending.length = 0;
+      for (const m of saved) W.restore(m, m.R, m.pw, m.ry);
+    }, cold);
+    if (cold) W.stream(P.pos, 37);
+    renderWorld();
+    tellPhone();
+    renderPCPanel();
   }
   const worldNet = Link.world(WORLD_ID, m => {
     if (m.t === 'world') {
       const seed = m.seed >>> 0;
       if (W && WI.online && seed !== WI.seed) { location.reload(); return; }   // 世界被換掉了
       if (W && !WI.online) { location.reload(); return; }                        // 先前離線用了本機種子：改連正式世界
+      if (!digs) {
+        let store;
+        try { store = window.sessionStorage; } catch {}
+        digs = DigQueue.create(`digs:${WORLD_ID}:${seed}:${PID}`, store, m => worldNet.send(m), msg => toast(msg, 0xffb347));
+      }
       WI.online = true; WI.seed = seed; WI.n = m.n; WI.mined = m.mined || WI.mined;
-      worldNet.send({t:'hello', pid:PID, name:localStorage.getItem('name') || ''});
+      worldNet.send({t:'hello', pid:PID, name:local.getItem('name') || ''});
       if (m.next) showRegion(m.next);
     }
-    else if (m.t === 'me') { RULES = m.rules || RULES; setMe(m.me); }
+    else if (m.t === 'me') { RULES = m.rules || RULES; setMe(m.me); recent = m.recent || []; syncWorld(); }
     else if (m.t === 'sold') { setMe(m.me); if (m.err) toast(m.err, 0xff7a4a); else { toast(`賣出 ${m.n} 顆${ORE[m.ore].name}：+${m.gold} 金幣`, 0xffe7a8); sfx('ore'); bigText(`+${m.gold}`); } }
     else if (m.t === 'blown') { setMe(m.me); dust = null; $('dust').classList.add('hidden'); if (m.ok) { toast(`吹乾淨了！${ORE[m.ore || 1].name} +1`, ORE[m.ore || 1].hex); sfx('ore'); } else toast('岩灰沒吹掉，這顆就算了', 0x8fa6c4); }
     else if (m.t === 'forged') onForged(m);
     else if (m.t === 'news') news(m.txt);
     else if (m.t === 'region') showRegion(m.next);
     else if (m.t === 'pos') onPos(m);
-    else if (m.t === 'gone') { const o = others.get(m.id); if (o) { scene.remove(o.g); others.delete(m.id); } }
+    else if (m.t === 'gone') removeMiner(m.id);
     else if (m.t === 'log' && Array.isArray(m.c)) applyLog(m.c, m.page * 1500);
-    else if (m.t === 'ready') { if (!W) boot(WI.seed); WI.applied = Math.max(WI.applied, m.n); WI.conn = true; renderWorld(); while (unsent.length && worldNet.send(unsent[0])) unsent.shift(); }
-    else if (m.t === 'carve' && Array.isArray(m.c) && W) { if (m.n > WI.applied) { replayFlat(m.c); WI.applied = m.n; } WI.n = m.n; WI.mined = m.mined || WI.mined; renderWorld(); }
-    else if (m.t === 'ack') { WI.n = m.n; WI.applied = Math.max(WI.applied, m.n); WI.mined = m.mined || WI.mined; renderWorld();
+    else if (m.t === 'ready') { ready = true; syncWorld(); }
+    else if (m.t === 'carve' && Array.isArray(m.c)) {
+      applyLog(m.c, m.n - 1);
+      WI.n = m.n; WI.mined = m.mined || WI.mined; renderWorld();
+    }
+    else if (m.t === 'reject') { digs.reject(m.op, m.reason); renderWorld(); }
+    else if (m.t === 'ack') {
+      digs.ack(m.op);
+      WI.n = Math.max(WI.n, m.n); WI.applied = Math.max(WI.applied, m.n);
+      WI.mined = m.mined || WI.mined; renderWorld();
       if (m.me) setMe(m.me);
-      if (m.dust && phoneLive() && !dust) startDust(m.dust.t, m.dust.id); }
+      if (m.dust && padOn && !dust) startDust(m.dust.t, m.dust.id);
+    }
     else if (m.t === 'players') { if (m.n > WI.players) { lastPos = ''; posT = 0; posBeat = 0; } WI.players = m.n; renderWorld(); }   // 有人新進來：馬上報一次位置，他才看得到你
-  }, st => { if (st !== 'open') { WI.players = 0; WI.conn = false; renderWorld(); } });
+  }, st => {
+    if (st === 'open') return;
+    WI.players = 0; WI.conn = false;
+    ready = false; recent = null; pending.length = 0; digs?.pause();
+    for (const id of others.keys()) removeMiner(id);
+    forgeRequest = null;
+    if (fui.step) { closeForge(); toast('連線中斷，重新連線後可在鍛造坊繼續', 0xffb347); }
+    renderWorld(); renderPCPanel(); tellPhone();
+  });
   // 連不到伺服器（例如只開靜態檔）：5 秒後用本機固定的種子單機玩，挖掘不會保存
-  setTimeout(() => { if (W) return; let s = +localStorage.getItem('offline-seed'); if (!s) { s = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) || 1; localStorage.setItem('offline-seed', s); } WI.seed = s; boot(s); }, 5000);
+  setTimeout(() => { if (W || WI.online) return; let s = +local.getItem('offline-seed'); if (!s) { s = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) || 1; local.setItem('offline-seed', s); } WI.seed = s; boot(s); }, 5000);
   // 斷線時挖的先排隊，連回來再送（不然自己這邊挖了、伺服器和別人那邊沒有，礦坑會對不起來）
-  const unsent = [];
-  function shareCarve(c, R, pw, ry, mined) { if (!WI.online) return; const m = {t:'carve', x:c.x, y:c.y, z:c.z, R, pw, ry, mined}; if (!worldNet.send(m)) unsent.push(m); }
+  function shareCarve(c, R, pw, ry) {
+    if (!WI.online) return;
+    digs.add({x:c.x, y:c.y, z:c.z, R, pw, ry});
+    renderWorld();
+  }
   function showRegion(next) { const el = $('region'); el.textContent = `新礦區「${next}」開放了・手機上可以前往`; el.classList.remove('hidden'); REGION = next; tellPhone(); }
   let REGION = null;
-  function goRegion() { if (REGION) location.href = location.pathname + '?world=' + encodeURIComponent(REGION) + (new URLSearchParams(location.search).get('art') ? '&art=' + new URLSearchParams(location.search).get('art') : ''); }
+  function goRegion() {
+    if (!REGION) return;
+    const url = new URL(location.href);
+    url.searchParams.set('world', REGION);
+    location.assign(url);
+  }
+  $('region').onclick = goRegion;
   function renderWorld() {
     const el = $('world'); if (!el) return;
     const total = WI.mined.slice(1).reduce((a, b) => a + b, 0);
     el.textContent = WI.online && WI.conn === false ? '和世界伺服器斷線了，重新連線中…（挖的會先記著）' : WI.online ? `世界 ${WORLD_ID}・線上 ${WI.players} 台・全服 ${WI.n} 鎬・已挖出 ${Math.floor(total / 2)} 塊礦` : (W ? '單機（連不到世界伺服器，挖掘不會保存）' : '連線到世界…');
-    el.className = 'chip' + (WI.online ? ' ok' : '');
+    if (digs?.length) el.textContent += `・待同步 ${digs.length}`;
+    if (WI.online && !WI.conn && !W) el.textContent = '載入礦區紀錄…';
+    el.className = 'chip' + (WI.conn ? ' ok' : '');
   }
   renderWorld();
 
 
   // ================= 經濟、站點、鍛造、多人（伺服器決定結果：worker/game.js） =================
   // 玩家身分：先用這台電腦記住（docs/decisions/0006）
-  const PID = (() => { let p = localStorage.getItem('pid'); if (!/^[a-z0-9]{16}$/.test(p || '')) { p = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join(''); localStorage.setItem('pid', p); } return p; })();
+  const PID = (() => { let p = local.getItem('pid'); if (!/^[a-z0-9]{16}$/.test(p || '')) { p = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join(''); if (!local.setItem('pid', p)) setTimeout(() => toast('瀏覽器禁止儲存，關閉後將無法找回背包', 0xffb347), 1500); } return p; })();
   let ME = null, RULES = null;
   const DEF_STATS = {tier:0, power:1, sharp:0, luck:0, wide:0, need:[0, 0, 0, 2, 3]};
   const stats = () => (ME && ME.stats) || DEF_STATS;
@@ -607,7 +805,7 @@
     setTimeout(renderPCPanel); $('gold').textContent = me.gold; $('frag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pickName').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
     tellPhone();
   }
-  function tellPhone() { net && padOn && net.send({t:'me', me:ME, rules:RULES, station:panelOpen || fui.step ? station.kind : null, forge:fui.step, region:REGION}); }   // 面板關掉（離開／Esc）時手機也收起來
+  function tellPhone() { net && padOn && net.send({t:'me', me:ME && {...ME, pid:undefined}, rules:RULES, station:WI.conn && (panelOpen || fui.step) ? station.kind : null, forge:fui.step, region:REGION}); }   // 面板關掉（離開／Esc）時手機也收起來
   function news(txt) { const d = document.createElement('div'); d.textContent = txt; $('news').appendChild(d); setTimeout(() => d.remove(), 6200); }
 
   // ---- 站點：大廳裡的收購站和鍛造坊（暫用簡單模型，正式模型由 3D 美術做，見 docs/art-style/town-brief.md）----
@@ -646,10 +844,10 @@
   function renderPCPanel() {
     const el = $('pcPanel'); if (!el) return;
     const m = {me:ME, rules:RULES, station:station.kind, forge:fui.step, region:null};
-    const h = station.kind && (panelOpen || fui.step) ? Panel.html(m, phoneLive() ? 'gyro' : padOn ? 'stick' : 'pc') : '';
-    if (h !== el._h) { el._h = h; el.innerHTML = h; } el.classList.toggle('hidden', !h);
+    const h = WI.conn && station.kind && (panelOpen || fui.step) ? Panel.html(m, phoneLive() ? 'gyro' : padOn ? 'stick' : 'pc') : '';
+    if (h !== el._h) { releasePanelHold(); el._h = h; el.innerHTML = h; } el.classList.toggle('hidden', !h);
   }
-  Panel.bind($('pcPanel'), m => act(m));
+  const releasePanelHold = Panel.bind($('pcPanel'), m => act(m));
   $('forgeX').onclick = () => act({a:'pause'});
   function stepStations(dt) {
     let near = null;
@@ -669,48 +867,86 @@
     if (m.a === 'pause') { if (fui.step) { closeForge(); toast('鍛造暫停：回到鍛造坊按「繼續鍛造」', 0xffb347); } return; }
     if (m.a === 'hammer') { if (fui.step === 'hammer') forgeGesture({s:0.65}); return; }
     if (m.a === 'holdOn' || m.a === 'holdOff') { ctl.holdBtn = m.a === 'holdOn'; return; }
-    if (!WI.online) { toast('連不到世界伺服器，現在不能交易', 0xff7a4a); return; }
+    if (!WI.conn) { toast('連不到世界伺服器，現在不能交易', 0xff7a4a); return; }
     if (m.a === 'sell' && station.kind === 'sell') worldNet.send({t:'sell', ore:m.ore, n:m.n});
     else if (station.kind !== 'forge') toast('要站在鍛造坊旁邊', 0xffb347);
-    else if (m.a === 'forgeStart') worldNet.send({t:'forge', a:'start', mat:m.mat});
-    else if (m.a === 'forgeResume' && ME && ME.forge) openForge(ME.forge.step);
-    else if (m.a === 'quench' && fui.step === 'hammer') { fui.begin('quench'); fq0 = aim.tq.clone(); tellPhone(); renderPCPanel(); }
-    else if (m.a === 'abort') { worldNet.send({t:'forge', a:'abort'}); }
+    else if (forgeRequest) toast('等候鍛造結果…', 0xffd678);
+    else if (m.a === 'forgeStart' && !fui.step && !ME?.forge) requestForge('start', {mat:m.mat});
+    else if (m.a === 'forgeResume' && !fui.step && ME?.forge) openForge(ME.forge.step);
+    else if (m.a === 'quench' && fui.step === 'hammer' && !fui.state.boom && ME?.forge) openForge('quench');
+    else if (m.a === 'abort' && ME?.forge) requestForge('abort');
   }
 
   // ---- 鍛造：大螢幕疊層（web/js/forgeui.js），結果由伺服器擲骰 ----
   // 美術接口：web/js/forge3d.js 定義 ForgeScene（同樣的介面）就用 3D 鍛造畫面
   const fui = (window.ForgeScene || ForgeUI).make($('forgeCv')); let fq0 = new T.Quaternion();
-  function openForge(step) { const f = ME && ME.forge; fui.begin(step, step === 'hammer' && f ? {q:f.q, fail:f.fail} : {}); fq0 = aim.tq.clone(); P.move = P.turn = 0; ctl.steer = ctl.press = 0; $('forgeX').classList.add('on'); document.body.classList.add('forging'); if (document.pointerLockElement) document.exitPointerLock(); tellPhone(); renderPCPanel(); }
-  function closeForge() { fui.close(); $('forgeX').classList.remove('on'); document.body.classList.remove('forging'); ctl.steer = ctl.press = 0; ctl.holdBtn = false; tellPhone(); renderPCPanel(); }
+  let forgeRequest = null, boomTimer;
+  function requestForge(a, data = {}) {
+    if (forgeRequest || !WI.conn) return;
+    if (worldNet.send({t:'forge', a, ...data})) forgeRequest = a;
+    else if (fui.step) closeForge();
+  }
+  function openForge(step) {
+    const f = ME?.forge;
+    clearTimeout(boomTimer);
+    resetKeys(); stopMotion(); swing = null; padEpoch++;
+    document.body.classList.add('forging');
+    fui.begin(step, step === 'hammer' && f ? {q:f.q, fail:f.fail} : {});
+    fq0.copy(aim.tq);
+    ctl.steer = ctl.press = 0;
+    $('forgeX').classList.add('on');
+    sizeCanvas();
+    if (document.pointerLockElement) document.exitPointerLock();
+    tellPhone(); renderPCPanel();
+  }
+  function closeForge() {
+    clearTimeout(boomTimer);
+    fui.close();
+    $('forgeX').classList.remove('on');
+    document.body.classList.remove('forging');
+    sizeCanvas();
+    resetKeys(); stopMotion();
+    ctl.steer = ctl.press = 0;
+    tellPhone(); renderPCPanel();
+  }
   // 鍛造的輸入：手機有陀螺儀就用手機姿態；沒有（手機沒陀螺儀、或用鍵盤滑鼠）就用搖桿／按鍵／滑鼠合成同樣的轉動
   const ctl = {steer:0, press:0, holdBtn:false, mouse:null, mouseDown:false};
   function forgeRel() {
+    if (fui.step === 'quench' && (ctl.holdBtn || P.keys.Space || ctl.mouseDown)) return {yaw:0, pitch:-1.3, roll:0};
     if (phoneLive()) { const r = fq0.clone().invert().multiply(aim.tq), e = new T.Euler().setFromQuaternion(r, 'YXZ'); return {yaw:e.y, pitch:e.x, roll:e.z}; }
     const k = P.keys, key = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
-    const steerT = key || (ctl.mouse != null ? ctl.mouse : 0) || ctl.stickX || 0, pressT = Math.max(k.KeyW || k.ArrowUp || ctl.mouseDown ? 1 : 0, Math.max(0, ctl.stickY || 0));
+    const steerT = key || ctl.stickX || ctl.mouse || 0, pressT = Math.max(k.KeyW || k.ArrowUp || ctl.mouseDown ? 1 : 0, Math.max(0, ctl.stickY || 0));
     ctl.steer += (steerT - ctl.steer) * 0.18; ctl.press += (pressT - ctl.press) * 0.25;
     const hold = ctl.holdBtn || k.Space || ctl.mouseDown;
     return {yaw:-ctl.steer * 0.45, pitch:fui.step === 'quench' ? (hold ? -1.3 : 0) : -ctl.press * 0.5, roll:-ctl.steer * 0.55};
   }
   function stepForge(dt) {
-    if (!fui.step) { grindSound(0); return; }
     fui.input({rel:forgeRel()});
     { const st = fui.state; if (st && st.step === 'cut' && !st.done) grindSound(0.8, 0.6 + Math.abs(st.dev || 0) * 6); else if (st && st.step === 'edge' && !st.done) grindSound(st.press || 0, 0.4 + (st.heat || 0)); else if (st && st.step === 'quench' && st.still > 0) grindSound(0.5, 1.6); else grindSound(0); }
     const ev = fui.frame(dt); if (!ev) return;
-    if (ev.step === 'cut') worldNet.send({t:'forge', a:'cut', acc:ev.acc, notch:ev.notch});
-    else if (ev.step === 'edge') worldNet.send({t:'forge', a:'edge', acc:ev.acc, cracks:ev.cracks});
-    else if (ev.step === 'quench') worldNet.send({t:'forge', a:'quench'});
+    if (ev.step === 'cut') requestForge('cut', {acc:ev.acc, notch:ev.notch});
+    else if (ev.step === 'edge') requestForge('edge', {acc:ev.acc, cracks:ev.cracks});
+    else if (ev.step === 'quench') requestForge('quench');
   }
-  function forgeGesture(m) { const ev = fui.input({gesture:{s:+m.s || 0.7}}); if (ev && ev.step === 'hammer') { worldNet.send({t:'forge', a:'hammer', prec:ev.prec}); sfx('hit', 0.9); shake = 0.05; } }
+  function forgeGesture(m) {
+    if (!WI.conn || forgeRequest || fui.step !== 'hammer' || fui.state.boom) return;
+    const ev = fui.input({gesture:{s:+m.s || 0.7}});
+    if (ev?.step === 'hammer') {
+      requestForge('hammer', {prec:ev.prec}); sfx('hit', 0.9); shake = 0.05;
+    }
+  }
   function onForged(m) {
+    forgeRequest = null;
     setMe(m.me);
-    if (m.err) { toast(m.err, 0xff7a4a); if (m.a === 'hammer') fui.result({}); return; }
+    if (m.err) { toast(m.err, 0xff7a4a); if (fui.step) closeForge(); return; }
+    // 回覆可能在暫停或離開工坊後才抵達。保留伺服器結果，避免自動重開操作。
+    if (m.a === 'start' && (station.kind !== 'forge' || !panelOpen || menuOpen())) return;
+    if (['cut','edge','hammer'].includes(m.a) && fui.step !== m.a) return;
     if (m.a === 'start') { toast(`開始鍛造：${RULES ? RULES.material[m.me.forge.mat].name : ''}${m.frag ? `（碎片抵了 ${m.frag} 金幣）` : ''}`, 0xffd678); openForge('cut'); }
     else if (m.a === 'cut') { toast(`輪廓切好了：精準 ${Math.round(m.cut * 100)}%`, 0xffd678); openForge('edge'); }
     else if (m.a === 'edge') { toast(`開刃完成：${Math.round(m.edge * 100)}%`, 0xffd678); openForge('hammer'); }
     else if (m.a === 'hammer') { fui.result(m);
-      if (m.boom) { sfx('clank'); shake = 0.2; toast(`💥 爆炸了！退回碎片 ${m.frag}`, 0xff7a4a); setTimeout(closeForge, 1800); }
+      if (m.boom) { sfx('clank'); shake = 0.2; toast(`💥 爆炸了！退回碎片 ${m.frag}`, 0xff7a4a); boomTimer = setTimeout(closeForge, 1800); }
       else { sfx('ore'); toast(`+${m.q}・${m.attrName || ''} +1　下一錘爆炸機率 ${Math.round(m.next * 100)}%`, 0xffe7a8); } }
     else if (m.a === 'quench') { closeForge(); sfx('ore'); toast(`新礦鎬：${m.pick.name}（力量 ${m.stats.power.toFixed(2)}）`, 0xffe7a8); bigText('完成！'); }
     else if (m.a === 'abort') { closeForge(); toast(`放棄鍛造，退回碎片 ${m.frag}`, 0xffb347); }
@@ -739,17 +975,42 @@
     if (!o) { o = avatar(m.name, m.id, m.tier || 0); others.set(m.id, o); o.g.position.set(m.x, m.y, m.z); news(`👋 ${m.name} 進到礦坑了`); }
     o.at.set(m.x, m.y, m.z); o.yaw = m.yaw; o.seen = performance.now(); if (m.sw) o.sw = 1; if ((m.tier || 0) !== o.tier) { o.tier = m.tier || 0; if (o.setTier) o.setTier(o.tier); else if (o.headM) o.headM.material.color.setHex(TIER_COLOR[o.tier]); }
   }
+  function removeMiner(id) {
+    const o = others.get(id);
+    if (!o) return;
+    scene.remove(o.g);
+    o.tag.material.map.dispose();
+    o.tag.material.dispose();
+    others.delete(id);
+  }
+  // 每位礦工含工具和名稱會多三次繪製。優先顯示面前最近的四位，仍接收所有人的位置。
+  const crowd = [];
   function stepOthers(dt) {
     const now = performance.now();
+    const dx = -Math.sin(P.yaw), dz = -Math.cos(P.yaw);
+    crowd.length = 0;
     for (const [id, o] of others) {
-      if (now - o.seen > 8000) { scene.remove(o.g); others.delete(id); continue; }
-      o.g.position.lerp(o.at, 1 - Math.pow(0.002, dt)); let dy = o.yaw - o.g.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); o.g.rotation.y += dy * Math.min(1, dt * 10);
-      o.sw = Math.max(0, o.sw - dt * 3); o.arm.rotation.x = -Math.sin(o.sw * Math.PI) * 1.4;
+      if (now - o.seen > 8000) { removeMiner(id); continue; }
+      const x = o.at.x - P.pos.x, z = o.at.z - P.pos.z;
+      o.distance = x*x + z*z;
+      o.shown = o.g.visible; o.g.visible = false;
+      if (o.distance < 24*24 && x*dx + z*dz >= -1) crowd.push(o);
+      o.sw = Math.max(0, o.sw - dt * 3);
+    }
+    if (crowd.length > 4) crowd.sort((a,b) => a.distance - b.distance);
+    for (let i = 0; i < Math.min(crowd.length, 4); i++) {
+      const o = crowd[i];
+      if (!o.shown) o.g.position.copy(o.at);
+      o.g.visible = true;
+      o.g.position.lerp(o.at, 1 - Math.pow(0.002, dt));
+      const dy = o.yaw - o.g.rotation.y;
+      o.g.rotation.y += Math.atan2(Math.sin(dy), Math.cos(dy)) * Math.min(1, dt * 10);
+      o.arm.rotation.x = -Math.sin(o.sw * Math.PI) * 1.4;
     }
   }
   let posT = 0, lastPos = '', mySwing = 0, posBeat = 0;
   function sendPos(dt) {
-    if (!WI.online || (posT -= dt) > 0) return; posT = 0.15;
+    if (!WI.conn || (posT -= dt) > 0) return; posT = 0.15;
     const k = [P.pos.x, P.pos.y, P.pos.z, P.yaw].map(v => v.toFixed(2)).join() + (mySwing ? 's' : '');
     posBeat -= 0.15; if (k === lastPos && posBeat > 0) return; lastPos = k; posBeat = 2;   // 站著不動也每 2 秒報一次
     worldNet.send({t:'pos', x:P.pos.x, y:P.pos.y, z:P.pos.z, yaw:P.yaw, sw:mySwing, tier:stats().tier}); mySwing = 0;
@@ -761,12 +1022,23 @@
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
     if (!W) { renderer.render(scene, cam); if (fixedT === null) requestAnimationFrame(frame); return; }
+    if (moveExpiry && now > moveExpiry) { moveExpiry = 0; stopMotion(); }
+    adaptResolution(now);
+    updateControls();
     if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
     // 頓幀：命中瞬間世界幾乎停住一下（鏡頭照樣震），打到硬東西的「卡」感
     const sdt = hitStop > 0 ? dt * 0.06 : dt; hitStop = Math.max(0, hitStop - dt);
     P.lock = !!fui.step; if (fui.step) { P.move = P.turn = 0; } else stepAim(dt);   // 鍛造時畫面不動，手機的轉動都拿去鍛造
+    if (fui.step) {
+      stepForge(dt); sendPos(dt);
+      renderer.info.reset();
+      if (Grotto.renderBench(renderer)) {
+        if (fixedT === null) requestAnimationFrame(frame);
+        return;
+      }
+    } else grindSound(0);
     physics(sdt); W.stream(P.pos, 2);
-    stepStations(dt); stepForge(dt); stepOthers(dt); sendPos(dt); stepHomeArrow();
+    stepStations(dt); stepOthers(dt); sendPos(dt); stepHomeArrow();
     // 腳步聲：走過約 0.75 m 一步，速度越快越大聲
     { const hs = P.hv ? Math.hypot(P.hv.x, P.hv.z) : 0; if (P.ground && hs > 0.5) { P.stepAcc = (P.stepAcc || 0) + hs * dt; if (P.stepAcc > 0.75) { P.stepAcc = 0; sfx('step', Math.min(1, hs / 4.2)); } } }
     shake *= Math.pow(0.002, dt); kick *= Math.pow(0.0008, dt); push *= Math.pow(0.0004, dt);
@@ -802,6 +1074,9 @@
     await forge;
     const tick = () => new Promise(requestAnimationFrame);
     while (!W) await tick();
+    await Grotto.ready();
+    if (!fui.step) while (W.stream(P.pos, 4) > 4) await tick();
+    measuring = true;
     for (let i=0;i<4;i++) await tick();
     const start=await tick();
     const intervals=[];
@@ -813,6 +1088,7 @@
       peakTriangles=Math.max(peakTriangles,r.triangles); peakCalls=Math.max(peakCalls,r.calls);
       triangles+=r.triangles; calls+=r.calls;
     } while (now-start<ms);
+    measuring = false;
     intervals.sort((a,b)=>a-b);
     return {seed:WI.seed, width:renderer.domElement.width, height:renderer.domElement.height,
       frames, ms:Math.round(now-start), fps:+(1000*frames/(now-start)).toFixed(2),
@@ -821,5 +1097,5 @@
   }
   requestAnimationFrame(frame);
   // 測試用
-  window.__game = {testHit:() => net.send({t:'hit', ore:0, s:0.8}), get reach() { return vr.reach ? {glint:vr.reach.glint, d:+vr.reach.p.distanceTo(cam.position).toFixed(2), p:vr.reach.p.toArray(), deg:vr.reach.deg} : null; }, tipAt:(q) => tipWorld(new T.Quaternion(...q)).toArray(), get me() { return ME; }, devGive:(ore, gold) => worldNet.send({t:'dev-give', ore, gold}), devDust:t => worldNet.send({t:'dev-dust', ore:t}), get fuiPhase() { return fui.state && fui.state.step === 'hammer' && !fui.state.wait ? fui.state.phase : null; }, get station() { return station.kind; }, get forgeStep() { return fui.step; }, get others() { return others.size; }, act:m => act(m), get hot() { return $('cross').classList.contains('hot'); }, P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
+  window.__game = {testHit:() => net.send({t:'hit', ore:0, s:0.8}), get reach() { return vr.reach ? {glint:vr.reach.glint, d:+vr.reach.p.distanceTo(cam.position).toFixed(2), p:vr.reach.p.toArray(), deg:vr.reach.deg} : null; }, tipAt:(q) => tipWorld(new T.Quaternion(...q)).toArray(), get me() { return ME; }, get pending() { return digs?.length || 0; }, devGive:(ore, gold) => worldNet.send({t:'dev-give', ore, gold}), devDust:t => worldNet.send({t:'dev-dust', ore:t}), get fuiPhase() { return fui.state && fui.state.step === 'hammer' && !fui.state.wait ? fui.state.phase : null; }, get station() { return station.kind; }, get forgeStep() { return fui.step; }, get others() { return others.size; }, act:m => act(m), get hot() { return $('cross').classList.contains('hot'); }, P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();

@@ -1341,20 +1341,7 @@ window.Grotto = (() => {
     return true;
   }
   function landscape(scene, paths, hash, chunkWidth) {
-    // world.js calls refresh from onBeforeRender. Skip the cave draw list
-    // during smithing and submit the workbench on the same renderer. The
-    // game's renderer.info now measures the visible scene for either mode.
     townScene = scene;
-    let hidden = false;
-    const after = scene.onAfterRender;
-    scene.onAfterRender = function (renderer, world, camera) {
-      if (hidden) {
-        world.visible = true;
-        hidden = false;
-        drawBench(renderer);
-      }
-      after.call(this, renderer, world, camera);
-    };
     const chunks = new Map(),
       anchors = [],
       lamps = [],
@@ -1402,11 +1389,6 @@ window.Grotto = (() => {
     let dirty = true,
       aspect;
     function refresh(camera) {
-      if (drawBench && scene === townScene && scene.visible) {
-        hidden = true;
-        scene.visible = false;
-        return;
-      }
       const p = camera.position;
       camera.getWorldDirection(forward);
       if (!dirty && last.distanceToSquared(p) < 0.16 && previous.dot(forward) > 0.998 && aspect === camera.aspect)
@@ -1609,6 +1591,7 @@ window.Grotto = (() => {
     setPick,
     finishPick,
     workbench,
+    renderBench(renderer) { if (!drawBench) return false; drawBench(renderer); return true; },
     palette,
     tierColors,
     ready,

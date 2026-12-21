@@ -68,7 +68,17 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
   height:1px;
   background:linear-gradient(90deg, var(--gold), #ffe3a088 62%, transparent);
 }
-#link { color:#f7ecd6; }
+#link {
+  pointer-events:auto;
+  padding:.15em .6em;
+  background:#142a2c99;
+  border:1px solid #efcf864d;
+  border-radius:3px;
+  color:#f7ecd6;
+  font:inherit;
+  cursor:pointer;
+}
+#link:hover, #link:focus-visible { border-color:var(--gold); }
 .chip::before {
   content:"";
   display:inline-block;
@@ -144,40 +154,97 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
   #bag span { gap:.25em; }
   #hint { bottom:5px; }
 }
-#pair { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:radial-gradient(80% 70% at 50% 40%, rgba(10,30,60,.55), rgba(2,4,10,.92)); }
-#pair.hidden { display:none; }
-.card { width:min(460px, 92vw); text-align:center; padding:30px 30px 22px; border-radius:24px; background:rgba(8,14,30,.86); border:1px solid var(--line); box-shadow:0 0 60px rgba(62,242,208,.12); }
-.brand { font-size:46px; font-weight:900; letter-spacing:.08em; background:linear-gradient(90deg, var(--cyan), #8ab4ff, var(--mag)); -webkit-background-clip:text; background-clip:text; color:transparent; }
-.brand small { display:block; font-size:12px; letter-spacing:.5em; color:var(--mut); -webkit-text-fill-color:var(--mut); }
-.qrwrap { margin:18px auto; width:236px; height:236px; padding:10px; border-radius:16px; background:#fff; display:flex; align-items:center; justify-content:center; }
-#qr img, #qr svg { width:216px; height:216px; image-rendering:pixelated; }
-#qr .noqr { color:#123; font-size:14px; }
-.steps { text-align:left; font-size:15px; color:var(--mut); }
-.steps p { margin:6px 0; }
-.steps b { color:var(--ink); }
-.code { font-size:28px; letter-spacing:.3em; color:var(--cyan) !important; }
-#kb { margin-top:14px; padding:10px 18px; border-radius:12px; border:1px solid var(--line); background:transparent; color:var(--ink); font-size:14px; cursor:pointer; }
-.fine { font-size:12px; color:var(--mut); }
+/* 八段教學只顯示目前的目標。 */
+#guide {
+  position:absolute;
+  left:var(--margin);
+  top:clamp(120px, 16vh, 196px);
+  width:clamp(224px, 21vw, 338px);
+  box-sizing:border-box;
+  padding:.75em 1.4em .95em 1em;
+  border-left:2px solid var(--gold);
+  background:linear-gradient(100deg, #102c2de8 15%, #112525bc 86%, transparent);
+  font-size:clamp(13px, .91vw, 17px);
+}
+#guide.min, #guide:not(:has(.now)) { display:none; }
+#guide .gt { font-size:.93em; color:var(--gold); font-weight:700; letter-spacing:.14em; }
+#steps {
+  margin:.55em 0 0;
+  padding:0;
+  list-style:none;
+  display:grid;
+  grid-template-columns:repeat(8, 1fr);
+  gap:.65em .3em;
+}
+#steps li { display:contents; }
+#steps li::before {
+  content:"";
+  grid-row:1;
+  height:3px;
+  background:#e3ecdd47;
+  transform:skew(-24deg);
+}
+#steps .done::before { background:#86debf; }
+#steps .now::before { background:#ffcf72; }
+#steps span { display:none; }
+#steps .now span { display:block; grid-column:1/-1; grid-row:2; }
+#steps b { color:var(--gold); }
 
-/* 引導：右側步驟提示＋指向最近閃光的箭頭 */
-#guide { position:absolute; left:clamp(12px, 2vw, 28px); top:50%; transform:translateY(-50%); width:min(270px, 30vw); padding:12px 14px; border-radius:14px; background:rgba(14,22,20,.62); border:1px solid rgba(255,214,120,.28); color:#f3ecd8; font-size:14px; line-height:1.5; backdrop-filter:blur(4px); transition:opacity .4s; }
-#guide .gt { font-weight:800; color:#ffd678; margin-bottom:6px; letter-spacing:.05em; }
-#guide ol { margin:0; padding-left:20px; }
-#guide li { margin:4px 0; color:#c9c2ad; }
-#guide li.now { color:#fff6dc; font-weight:700; }
-#guide li.done { color:#8fae8a; text-decoration:line-through; }
-#guide.min { opacity:.35; }
-#arrow { position:absolute; left:50%; top:50%; width:0; height:0; pointer-events:none; opacity:0; transition:opacity .3s; }
-#arrow.on { opacity:1; }
-#arrow i { position:absolute; left:-14px; top:-14px; width:28px; height:28px; background:radial-gradient(circle, #fff6c8 0 22%, #ffc94a 40%, rgba(255,201,74,0) 70%); clip-path:polygon(50% 0, 100% 100%, 50% 74%, 0 100%); filter:drop-shadow(0 0 6px #ffcf55); }
-#arrow span { position:absolute; left:-60px; top:18px; width:120px; white-space:nowrap; text-align:center; font-size:12px; color:#ffe7a6; text-shadow:0 1px 4px #000; }
+/* 礦脈（琥珀）及回村（藍色）的方向交由遊戲投影。 */
+#arrow, #homeArrow {
+  position:absolute;
+  left:50%;
+  top:50%;
+  opacity:0;
+  transition:opacity .3s;
+  --glow:#ffca59;
+  color:var(--gold);
+}
+#homeArrow { --glow:#69c7ff; color:#cef1ff; }
+#arrow.on, #homeArrow.on { opacity:1; }
+#arrow i, #homeArrow i {
+  position:absolute;
+  inset:-13px;
+  background:linear-gradient(#fffadd 5%, var(--glow) 65%);
+  clip-path:polygon(50% 0, 100% 100%, 50% 74%, 0 100%);
+}
+#arrow span, #homeArrow span {
+  position:absolute;
+  left:0;
+  top:16px;
+  transform:translateX(-50%);
+  text-align:center;
+  width:max-content;
+  max-width:min(180px, 27vw);
+  font-weight:700;
+  text-shadow:0 1px 3px #000, 0 0 6px #000;
+}
 
-/* 吹灰：手機吹氣時大螢幕的進度 */
-#dust{position:fixed;left:50%;top:22%;transform:translateX(-50%);min-width:320px;padding:14px 20px;border-radius:14px;background:rgba(12,16,26,.86);border:1px solid #ffd678;color:#fff3cf;text-align:center;display:flex;flex-direction:column;gap:6px;z-index:20;font-size:15px}
-#dust.hidden{display:none}
-#dust span{font-size:13px;opacity:.8}
-#dust .bar{height:10px;border-radius:5px;background:#1d2535;overflow:hidden}
-#dust .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#ffd678,#fff);transition:width .1s}
+/* 手機吹灰時顯示進度。 */
+#dust, #station {
+  position:absolute;
+  left:50%;
+  transform:translateX(-50%);
+  width:max-content;
+  max-width:88%;
+  padding:.8em 1.5em;
+  box-sizing:border-box;
+  background:#0e2b2cee;
+  border-block:1px solid #e5cc8eaa;
+  color:var(--gold);
+  text-align:center;
+  font-size:clamp(15px, 1.1vw, 20px);
+}
+#dust { top:20%; }
+#dust span, #station small { display:block; margin-top:.3em; color:var(--paper); font-size:.88em; }
+#dust .bar { margin-top:.65em; height:6px; background:#e8f8ef35; }
+#dust .bar i {
+  display:block;
+  height:100%;
+  width:0;
+  background:linear-gradient(90deg, #ffbd57, var(--paper));
+  transition:width .1s;
+}
 
 /* 打擊感：命中白光、重擊字、礦的裂痕進度環（圍著準星） */
 #hitflash{position:fixed;inset:0;background:radial-gradient(circle,rgba(255,250,230,.9),rgba(255,240,200,.25) 60%,transparent);opacity:0;pointer-events:none;z-index:15}
@@ -187,46 +254,282 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
 #prog{--p:0;--c:#ffd678;position:fixed;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;background:conic-gradient(var(--c) calc(var(--p)*360deg),rgba(255,255,255,.12) 0);-webkit-mask:radial-gradient(circle,transparent 25px,#000 26px);mask:radial-gradient(circle,transparent 25px,#000 26px);opacity:0;transition:opacity .25s;pointer-events:none;z-index:14}
 #prog.on{opacity:1}
 
-/* 金幣、鎬、站點提示、全服消息、鍛造疊層 */
-#wallet{margin-top:6px;padding:4px 10px;border-radius:10px;background:rgba(10,14,22,.55);color:#ffe7a8;font-size:14px;text-align:right}
-#wallet b{font-size:18px}#wallet span{margin-left:8px;color:#cdb8ff;font-size:12px}#wallet em{display:block;font-style:normal;color:#cfe8ff;font-size:12px}
-#region{margin-top:6px;background:#3a2f12;color:#ffd678}
-#region.hidden,#station.hidden{display:none}
-#station{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);padding:12px 22px;border-radius:14px;background:rgba(14,18,28,.85);border:1px solid #ffd678;color:#fff3cf;font-size:17px;text-align:center;z-index:12}
-#station small{display:block;font-size:13px;opacity:.8;margin-top:4px}
-#news{position:fixed;left:16px;bottom:56px;display:flex;flex-direction:column;gap:6px;z-index:12;pointer-events:none}
-#news div{padding:6px 12px;border-radius:10px;background:rgba(10,14,22,.7);color:#fff3cf;font-size:14px;animation:newsIn 6s forwards}
-@keyframes newsIn{0%{opacity:0;transform:translateX(-20px)}8%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
-#forgeCv{position:fixed;inset:0;width:100%;height:100%;display:none}   /* 不設 z-index：HUD（面板、提示、✕）在它上面，點得到 */
-#forgeCv.on{display:block}
+/* 背包與裝備 */
+#wallet { color:var(--gold); font-size:1.1em; margin-top:.3em; }
+#wallet::before {
+  content:"";
+  display:inline-block;
+  width:.77em;
+  height:.77em;
+  margin-right:.48em;
+  background:linear-gradient(130deg, #fff8cd 20%, #ffbf53 30% 55%, #e9a144 60%);
+  border:1px solid #fff2b3;
+  border-radius:50%;
+}
+#wallet b { font:700 1.35em Georgia, serif; }
+#wallet span { margin-left:.72em; color:#bbe8d6; }
+#wallet em { display:block; font-style:normal; color:var(--paper); }
+#region { color:var(--gold); }
+#station { bottom:14%; }
+#sound {
+  position:absolute;
+  right:var(--margin);
+  bottom:max(60px, 8vh);
+  padding:.7em 1em;
+  border:1px solid #ffe3a070;
+  background:#102827ee;
+  color:var(--gold);
+  font:inherit;
+  cursor:pointer;
+  pointer-events:auto;
+}
+#sound::before { display:none; }
+#news {
+  position:absolute;
+  left:var(--margin);
+  bottom:max(60px, 8vh);
+  display:flex;
+  flex-direction:column;
+  gap:.35em;
+  max-width:40vw;
+  overflow-wrap:anywhere;
+}
+#news div {
+  padding:.48em 1em;
+  background:linear-gradient(90deg, #102827e6, #10282780);
+  border-left:2px solid var(--gold);
+  animation:newsIn 6s forwards;
+}
+@keyframes newsIn {
+  0% { opacity:0; transform:translateX(-1em); }
+  8%, 85% { opacity:1; transform:none; }
+  100% { opacity:0; }
+}
+#toast { z-index:30; box-sizing:border-box; }
+#hint { box-sizing:border-box; }
+#hud > .hidden, #region.hidden { display:none; }
 
-/* 回村箭頭（藍） */
-#homeArrow{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .3s}
-#homeArrow.on{opacity:1}
-#homeArrow i{position:absolute;left:-14px;top:-14px;width:28px;height:28px;background:radial-gradient(circle,#e6f6ff 0 22%,#5cc8ff 40%,rgba(92,200,255,0) 70%);clip-path:polygon(50% 0,100% 100%,50% 74%,0 100%);filter:drop-shadow(0 0 6px #5cc8ff)}
-#homeArrow span{position:absolute;left:-90px;top:18px;width:180px;text-align:center;font-size:13px;color:#cfeeff;text-shadow:0 1px 3px #000}
+/* 站點只顯示交易需要的資訊，保留中間的場景。 */
+#hud:has(#pcPanel:not(.hidden)) :is(#guide, #hint, #sound, #arrow, #homeArrow, #news) { display:none; }
+#hud:has(#pcPanel:not(.hidden)) #tr {
+  left:var(--margin);
+  right:auto;
+  top:clamp(120px, 16vh, 196px);
+  max-width:42vw;
+  align-items:flex-start;
+  text-align:left;
+}
+#hud:has(#pcPanel:not(.hidden)) #bag { background-image:linear-gradient(90deg, #ffe3a099, transparent); }
+#hud:has(#pcPanel:not(.hidden)) #station {
+  left:var(--margin);
+  bottom:var(--margin);
+  max-width:43vw;
+  padding:.8em 1em;
+  transform:none;
+  text-align:left;
+}
+#pcPanel {
+  --trim:#c9b379;
+  --jade:#c4e6d6;
+  position:fixed;
+  top:50%;
+  right:var(--margin);
+  transform:translateY(-50%);
+  display:flex;
+  flex-direction:column;
+  gap:.72em;
+  width:clamp(320px, 32vw, 440px);
+  max-width:calc(100% - 2 * var(--margin));
+  max-height:calc(100% - 2 * var(--margin));
+  box-sizing:border-box;
+  padding:1.25em;
+  pointer-events:auto;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scrollbar-color:#bc9d5c #173536;
+  font-size:clamp(14px, .98vw, 18px);
+  letter-spacing:.035em;
+  line-height:1.48;
+  text-shadow:none;
+  background:
+    radial-gradient(ellipse at 100% 0, #56967c42, transparent 65%),
+    linear-gradient(125deg, #143c3aed, #0c2223fa 72%);
+  box-shadow:0 12px 28px #07161950, inset 0 0 0 4px #08181973, inset 0 0 0 5px #e2b96540;
+  border:1px solid var(--trim);
+  border-radius:18px 3px 18px 3px;
+}
+#pcPanel > * { flex-shrink:0; }
+#pcPanel h3 {
+  margin:0;
+  color:var(--gold);
+  font:700 1.36em/1.45 "Noto Serif TC", "Songti TC", "Noto Serif CJK TC", serif;
+  letter-spacing:.11em;
+  display:flex;
+  align-items:center;
+}
+#pcPanel h3::after {
+  content:"";
+  flex:1;
+  height:1px;
+  margin-left:1em;
+  background:linear-gradient(90deg, var(--trim), transparent);
+}
+#pcPanel h3::before {
+  content:"";
+  display:inline-block;
+  flex:0 0 .54em;
+  height:.54em;
+  margin:0 .72em .08em .14em;
+  border:1px solid;
+  box-shadow:inset 0 0 0 2px #18423f;
+  background:currentColor;
+  transform:rotate(45deg);
+}
+#pcPanel .fine, #pcPanel small { color:var(--jade); font-size:.9em; margin:0; }
+#pcPanel .row {
+  display:flex;
+  align-items:center;
+  gap:.5em;
+  border-top:1px solid #a6d8c035;
+  padding-top:.7em;
+}
+#pcPanel .row .nm { flex:1; }
+#pcPanel .nm::before {
+  content:"";
+  display:inline-block;
+  width:.78em;
+  height:1em;
+  margin-right:.5em;
+  vertical-align:-.1em;
+  background:var(--ore);
+  clip-path:polygon(50% 0, 100% 26%, 84% 73%, 50% 100%, 16% 73%, 0 26%);
+  box-shadow:inset .31em .24em #ffffff57, inset -.18em -.22em #17254080;
+}
+#pcPanel .row:nth-of-type(1) { --ore:#61d0ba; }
+#pcPanel .row:nth-of-type(2) { --ore:#acd95d; }
+#pcPanel .row:nth-of-type(3) { --ore:#ff9368; }
+#pcPanel .row:nth-of-type(4) { --ore:#ff86c8; }
+#pcPanel .why { color:#ffbb9a; font-size:.86em; }
+#pcPanel button, #forgeX {
+  box-sizing:border-box;
+  min-height:2.75em;
+  padding:.47em .85em;
+  border:1px solid #93c4ae99;
+  border-radius:3px;
+  font:inherit;
+  font-weight:600;
+  letter-spacing:.04em;
+  background:#244b47;
+  color:#fbf4dc;
+  cursor:pointer;
+  touch-action:manipulation;
+}
+#pcPanel .row button { flex-shrink:0; }
+#pcPanel button.go {
+  background:linear-gradient(118deg, #ffe6a0, #eeb453);
+  border-color:#ffe6a0;
+  color:#2a291b;
+}
+#pcPanel button:disabled {
+  background:#203b39;
+  border-color:#86ad9f44;
+  color:#9abab1;
+  cursor:default;
+}
+#pcPanel button.danger { background:#4c2926; color:#ffd3b9; border-color:#d99172; }
+#pcPanel button.danger.sure { background:#ad3626; color:white; }
+#pcPanel button.hold { touch-action:none; user-select:none; }
+#pcPanel button.hold.pressed { background:#95ead4; }
+:is(#pcPanel button, #forgeX, #sound):enabled:hover { filter:brightness(1.15); }
+:is(#pcPanel button, #forgeX, #sound):focus-visible { outline:2px solid white; outline-offset:2px; }
+:is(#pcPanel button, #forgeX, #sound):enabled:active { transform:translateY(1px); }
 
-#sound{pointer-events:auto;position:fixed;right:16px;bottom:56px;z-index:12;cursor:pointer;background:rgba(10,14,22,.8);color:#ffe7a8}
-#sound.hidden{display:none}
+/* 鍛造工作區。ForgeScene 依畫布的實際 CSS 尺寸繪製。 */
+#forgeCv { position:fixed; inset:0; width:100%; height:100%; display:none; }
+#forgeCv.on { display:block; }
+#forgeX { display:none; position:fixed; top:14px; right:14px; font-size:14px; }
+#forgeX.on { display:block; }
+body.forging #hud > :not(#pcPanel, #toast) { display:none; }
+body.forging:has(#pcPanel:not(.hidden)) {
+  --rail:clamp(222px, 25vw, 316px);
+  --tray:0px;
+}
+/* #c 由 three.js 寫入內聯尺寸，切換時也須一併讓出操作區。 */
+body.forging :is(#c, #forgeCv) {
+  width:calc(100% - var(--rail, 0px)) !important;
+  height:calc(100% - var(--tray, 0px)) !important;
+}
+body.forging #toast {
+  top:calc((100% - var(--tray, 0px)) * .22);
+  left:calc((100% - var(--rail, 0px)) * .5);
+  max-width:calc(100% - var(--rail, 0px));
+}
+body.forging #pcPanel {
+  inset:0 0 0 auto;
+  width:var(--rail);
+  max-height:none;
+  transform:none;
+  border-radius:0;
+  padding:70px 1.15em 1.2em;
+  background:linear-gradient(145deg, #1c4c47, #0e292a 42%, #0b1f20);
+}
+body.forging #pcPanel .fine { font-size:1em; }
+body.forging #pcPanel .fine + .fine { color:#ffc599; }
+body.forging #forgeX.on {
+  z-index:1;
+  width:calc(var(--rail, 212px) - 28px);
+}
+#forgeX.on ~ #hud #pcPanel [data-a=pause] { display:none; }
 
-/* 電腦的站點面板、鍛造的關閉鈕：疊在鍛造畫面上面 */
-#toast,#bigHit,#news{z-index:30}
-#forgeX{pointer-events:auto;position:fixed;right:18px;top:18px;z-index:31;display:none;padding:10px 16px;border-radius:12px;border:1px solid #ffd678;background:rgba(20,14,8,.85);color:#ffe7a8;font-size:15px;cursor:pointer}
-#forgeX.on{display:block}
-#pcPanel{pointer-events:auto;position:fixed;right:18px;bottom:70px;width:340px;max-height:62vh;overflow:auto;z-index:31;padding:12px;border-radius:14px;background:rgba(18,24,36,.94);border:1px solid #ffd678;color:#f2ecdf;display:flex;flex-direction:column;gap:8px;font-size:14px}
-#pcPanel.hidden{display:none}
-#pcPanel h3{margin:0;font-size:16px;color:#ffd678}
-#pcPanel .row{display:flex;align-items:center;gap:6px}
-#pcPanel .row .nm{flex:1}
-#pcPanel .fine{margin:0;font-size:12px;color:#aab6cc}
-#pcPanel button{background:#2a3550;color:#fff;border:0;border-radius:9px;padding:8px 10px;font-size:13px;cursor:pointer}
-#pcPanel button.go{background:#b8862b;color:#1b1406;font-weight:700}
-#pcPanel button:disabled{opacity:.4;cursor:default}
-#pcPanel button.danger{background:#3a1d1d;color:#ffb3a8}
-#pcPanel button.danger.sure{background:#b8352b;color:#fff}
-#pcPanel button.hold.pressed{background:#3d6b80}
-#guide.min #steps{display:none}
-
-body.forging #guide,body.forging #arrow,body.forging #homeArrow,body.forging #cross,body.forging #hint,body.forging #station,body.forging #prog{display:none}
-
-#pcPanel .why{font-size:11px;color:#ffb3a8}
+@media (max-width:960px), (max-height:590px) {
+  #pcPanel { font-size:13px; padding:1em; gap:.56em; }
+  #pcPanel .row { padding-top:.55em; }
+  #guide { width:208px; top:105px; }
+  #hud:has(#pcPanel:not(.hidden)) #tr { top:105px; }
+}
+@media (max-height:480px), (max-width:650px) {
+  #guide { top:86px; width:min(218px, 41vw); font-size:12px; }
+  #hud:has(#pcPanel:not(.hidden)) #tr { top:80px; }
+  #hud:has(#pcPanel:not(.hidden)) :is(#world,#link,#cross) { display:none; }
+  #hint { padding:.3em 1em; max-width:95vw; }
+  #sound { bottom:55px; }
+  #pcPanel button { padding:.35em .65em; }
+}
+@media (max-width:650px) {
+  #pcPanel { width:calc(100% - 2 * var(--margin)); }
+  #hud:has(#pcPanel:not(.hidden)) :is(#tl,#tr,#station) { display:none; }
+}
+@media (max-width:650px) and (orientation:portrait) {
+  body.forging:has(#pcPanel:not(.hidden)) { --rail:0px; --tray:32vh; }
+  body.forging #pcPanel {
+    inset:auto 0 0;
+    width:100%;
+    max-width:none;
+    height:var(--tray);
+    padding:0 1.1em 1em;
+    display:grid;
+    align-content:start;
+    grid-template-columns:1fr 1fr;
+    gap:.5em;
+  }
+  body.forging #pcPanel > :not([data-a=hammer], [data-a=quench]) { grid-column:1/-1; }
+  body.forging #pcPanel h3 {
+    position:sticky;
+    top:0;
+    min-height:3em;
+    padding-right:140px;
+    font-size:16px;
+    background:#1a4542;
+  }
+  body.forging #forgeX.on {
+    top:calc(100% - var(--tray, 0px) + 10px);
+    width:auto;
+    font-size:12px;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  #bigHit.on { animation:none; }
+  #news div { animation:none; }
+  #hud > * { transition:none; }
+}

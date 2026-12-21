@@ -87,9 +87,9 @@
           wait: false,
         });
       if (step === 'quench') Object.assign(st, { dur: 7, still: 0, steam: 0 });
+      cv.classList.add('on');
       if (!view && root.THREE) view = workbench(cv, PROFILE, at);
       if (view) view.begin(st, previous);
-      cv.classList.add('on');
     }
     function close() {
       if (view && st) {
@@ -243,14 +243,6 @@
     // The live game hands us its existing WebGL renderer. Only an isolated
     // canvas preview needs to own a renderer and composite into the HUD.
     let shared = false, preview = null, quality = 0;
-    if (cv.id === 'forgeCv' && !document.getElementById('forge-scene-hud')) {
-      const style = document.createElement('style');
-      style.id = 'forge-scene-hud';
-      style.textContent =
-        '#forgeCv.on ~ #hud > :not(#toast){visibility:hidden}' +
-        '#forgeCv.on ~ #hud #toast{top:22%;z-index:19}';
-      document.head.appendChild(style);
-    }
     const camera = new T.OrthographicCamera(-2, 2, 1, -1, 0.1, 20);
     const g = cv.getContext('2d');
     const colors = art.tierColors || [0xacbdc7, 0x54eddb, 0x8de77c, 0xff9850, 0xf281ed];
@@ -701,9 +693,10 @@
       return project(X(p.x), 0.027, Z(p.y));
     }
     function size(step) {
-      const scale = Math.min(1, 1920 / innerWidth, 1080 / innerHeight);
-      W = cv.width = Math.round(innerWidth * scale);
-      H = cv.height = Math.round(innerHeight * scale);
+      const width = cv.clientWidth || innerWidth, height = cv.clientHeight || innerHeight;
+      const scale = Math.min(1, 1920 / width, 1080 / height);
+      W = cv.width = Math.round(width * scale);
+      H = cv.height = Math.round(height * scale);
       U = Math.min(H / 720, W / 960);
       if (!shared) preview.setSize(W, H, false);
       const half = Math.max(1.27, (1.54 * H) / W);
@@ -990,6 +983,10 @@
       hammer: [2, '錘擊附魔', '光圈合攏時揮下，或在手機上選擇淬火'],
       quench: [3, '淬火定型', '將手機頂端朝下插入水中，拿穩一秒'],
     };
+    const hints = {
+      pc: ['移動滑鼠或按 A / D，沿白線切割', '左右移動砂輪，按住滑鼠或 W 研磨，放開降溫', '光圈合攏時點擊或按空白鍵，完成後選擇淬火', '按住滑鼠或空白鍵一秒，讓刀身入水'],
+      stick: ['左右推搖桿，沿白線切割', '左右推移砂輪，向上推研磨，放開降溫', '光圈合攏時按錘擊，完成後選擇淬火', '按住入水一秒，讓刀身冷卻'],
+    };
     function text(s, x, y, px, color, align = 'center', strong = false) {
       g.font =
         (strong ? '700 ' : '500 ') +
@@ -1010,7 +1007,8 @@
       for (const k of [0, 1]) diamond(x + w * k, y, 5, '#ffe5ae');
     }
     function hud(st, wobble, down) {
-      const [idx, title, tip] = steps[st.step];
+      const [idx, title, gyroTip] = steps[st.step];
+      const tip = hints[document.body.dataset.controls]?.[idx] || gyroTip;
       const center = W * 0.5,
         gold = '#ffdc94',
         cold = dusk ? '#a4d7ff' : '#9deacf';
@@ -1070,8 +1068,9 @@
       if (idx === 3) meter(y, down ? (wobble < 0.06 ? '保持穩定' : '放穩手機') : '等待入水', st.still, cold);
     }
     function frame(st, dt, rel, wobble) {
-      const scale = Math.min(1, 1920 / innerWidth, 1080 / innerHeight);
-      if (W !== Math.round(innerWidth * scale) || H !== Math.round(innerHeight * scale)) size(st.step);
+      const width = cv.clientWidth || innerWidth, height = cv.clientHeight || innerHeight;
+      const scale = Math.min(1, 1920 / width, 1080 / height);
+      if (W !== Math.round(width * scale) || H !== Math.round(height * scale)) size(st.step);
       const down = rel.pitch < -0.9 || Math.abs(rel.roll) > 2.2;
       update(st, dt, down);
       g.clearRect(0, 0, W, H);
