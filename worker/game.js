@@ -23,16 +23,19 @@ export const ATTRS = [
 export const START_PICK = {tier:0, name:'鐵鎬', q:0, base:1, attrs:{}, cut:0.7, edge:0.7};
 
 export function newPlayer(pid, name) {
-  return {pid, name: cleanName(name) || '礦工' + pid.slice(0, 4).toUpperCase(), gold:0, frag:0, ore:[0, 0, 0, 0, 0], cells:[0, 0, 0, 0, 0],
-    pick:{...START_PICK}, forge:null, dust:null, sold:0, forged:0, exploded:0, created:Date.now()};
+  return {pid, name: cleanName(name) || '礦工' + crypto.randomUUID().slice(0, 4).toUpperCase(), gold:0, frag:0, ore:[0, 0, 0, 0, 0], cells:[0, 0, 0, 0, 0],
+    pick:{...START_PICK, attrs:{}}, forge:null, dust:null, sold:0, forged:0, exploded:0, created:Date.now()};
 }
-export function cleanName(s) { return typeof s === 'string' ? s.replace(/[<>&"'`]/g, '').trim().slice(0, 12) : ''; }
+export function cleanName(s) {
+  if (typeof s !== 'string') return '';
+  return Array.from(s.replace(/[<>&"'\x60\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').trim()).slice(0, 12).join('');
+}
 export const validPid = s => typeof s === 'string' && /^[a-z0-9]{10,32}$/.test(s);
 
 // 給客戶端看的玩家資料（不含鍛造的內部亂數狀態）
 export function view(p) {
   const f = p.forge && {mat:p.forge.mat, step:p.forge.step, cut:p.forge.cut, edge:p.forge.edge, q:p.forge.q, attrs:p.forge.attrs, spent:p.forge.spent, fail:failChance(p.forge, 0.6)};
-  return {pid:p.pid, name:p.name, gold:p.gold, frag:p.frag, ore:p.ore, pick:p.pick, forge:f, sold:p.sold, forged:p.forged, exploded:p.exploded, dust:p.dust && {id:p.dust.id, t:p.dust.t}, stats:pickStats(p.pick)};
+  return {pid:p.pid, name:p.name, gold:p.gold, frag:p.frag, ore:p.ore, pick:p.pick, forge:f, sold:p.sold, forged:p.forged, exploded:p.exploded, dust:p.dust && p.dust.exp >= Date.now() ? {id:p.dust.id, t:p.dust.t} : null, stats:pickStats(p.pick)};
 }
 
 // 礦鎬能力：客戶端用來算裂痕、範圍、掉礦（伺服器也用同一份算掉礦）
@@ -57,15 +60,16 @@ export function creditMined(p, mined, rnd, now = Date.now()) {
   return {got, dust};
 }
 export function blow(p, id, ok, now = Date.now()) {
-  const d = p.dust; if (!d || d.id !== id) return 0;
+  const d = p.dust; if (!d || d.id !== id || typeof ok !== 'boolean') return 0;
   p.dust = null; if (!ok || now > d.exp) return 0;
   p.ore[d.t] += 1; return d.t;
 }
 
 // ---- 賣礦 ----
 export function sell(p, t, n) {
-  t |= 0; if (t < 1 || t > 4) return {err:'沒有這種礦'};
-  n = n === 'all' ? p.ore[t] : Math.max(0, Math.min(p.ore[t], n | 0)); if (!n) return {err:'背包裡沒有' + ORE_NAMES[t]};
+  if (!Number.isInteger(t) || t < 1 || t > 4) return {err:'沒有這種礦'};
+  if (n !== 'all' && (!Number.isSafeInteger(n) || n < 1)) return {err:'數量必須是正整數'};
+  n = n === 'all' ? p.ore[t] : Math.min(p.ore[t], n); if (!n) return {err:'背包裡沒有' + ORE_NAMES[t]};
   p.ore[t] -= n; const g = n * PRICE[t]; p.gold += g; p.sold += g;
   return {ore:t, n, gold:g};
 }
@@ -80,7 +84,8 @@ export function failChance(f, prec) {
 export function hammerCost(f) { const m = MATERIAL[f.mat]; return {gold:Math.round(m.gold * 0.15 * (1 + f.q * 0.5)), ore:1}; }
 
 export function forgeStart(p, mat) {
-  mat |= 0; const m = MATERIAL[mat]; if (!m || !mat) return {err:'選一種礦當鋼胚'};
+  if (!Number.isInteger(mat) || mat < 1 || mat >= MATERIAL.length) return {err:'選一種礦當鋼胚'};
+  const m = MATERIAL[mat];
   if (p.forge) return {err:'已經在鍛造了'};
   if (p.ore[mat] < m.ore) return {err:`要 ${m.ore} 顆${ORE_NAMES[mat]}`};
   const useFrag = Math.min(p.frag, m.gold);          // 碎片可以抵金幣
@@ -89,21 +94,24 @@ export function forgeStart(p, mat) {
   p.forge = {mat, step:'cut', cut:null, edge:null, cracks:0, q:0, attrs:{}, spent:m.gold + m.ore * PRICE[mat], t0:Date.now()};
   return {ok:true, frag:useFrag};
 }
-const clamp01 = v => Math.max(0, Math.min(1, +v || 0));
+const validScore = v => Number.isFinite(v) && v >= 0 && v <= 1;
 export function forgeCut(p, acc, notch) {
   const f = p.forge; if (!f || f.step !== 'cut') return {err:'現在不是切割'};
-  f.cut = +(clamp01(acc) * (notch ? 0.85 : 1)).toFixed(3); f.notch = !!notch; f.step = 'edge'; return {ok:true, cut:f.cut};
+  if (!validScore(acc) || (notch !== undefined && typeof notch !== 'boolean')) return {err:'切割資料有誤'};
+  f.cut = +(acc * (notch ? 0.85 : 1)).toFixed(3); f.notch = !!notch; f.step = 'edge'; return {ok:true, cut:f.cut};
 }
 export function forgeEdge(p, acc, cracks) {
   const f = p.forge; if (!f || f.step !== 'edge') return {err:'現在不是開刃'};
-  f.edge = +clamp01(acc).toFixed(3); f.cracks = Math.max(0, Math.min(5, cracks | 0)); f.step = 'hammer'; return {ok:true, edge:f.edge};
+  if (!validScore(acc) || !Number.isSafeInteger(cracks) || cracks < 0) return {err:'開刃資料有誤'};
+  f.edge = +acc.toFixed(3); f.cracks = Math.min(5, cracks); f.step = 'hammer'; return {ok:true, edge:f.edge};
 }
 // 錘擊：伺服器擲骰。成功＝品質 +1、隨機加一個屬性；失敗＝整把爆炸，退四分之一的價值當碎片
 export function forgeHammer(p, prec, rnd) {
   const f = p.forge; if (!f || f.step !== 'hammer') return {err:'現在不是錘擊'};
+  if (!validScore(prec)) return {err:'錘擊資料有誤'};
   const c = hammerCost(f); if (p.gold < c.gold) return {err:`這一錘要 ${c.gold} 金幣`}; if (p.ore[f.mat] < c.ore) return {err:`這一錘要 1 顆${ORE_NAMES[f.mat]}`};
   p.gold -= c.gold; p.ore[f.mat] -= c.ore; f.spent += c.gold + c.ore * PRICE[f.mat];
-  const pf = failChance(f, clamp01(prec)), roll = rnd();
+  const pf = failChance(f, prec), roll = rnd();
   if (roll < pf) {
     const frag = Math.round(f.spent * 0.25); p.frag += frag; p.forge = null; p.exploded++;
     return {boom:true, frag, pf, q:f.q, mat:f.mat};
@@ -126,7 +134,7 @@ export function forgeAbort(p) { if (!p.forge) return {err:'沒有在鍛造'}; co
 export function handle(p, m, rnd) {
   switch (m.t) {
     case 'sell': { const r = sell(p, m.ore, m.n); return {reply:{t:'sold', ...r, me:view(p)}}; }
-    case 'blow': { const t = blow(p, m.id, !!m.ok); return {reply:{t:'blown', ore:t || 0, ok:!!t, me:view(p)}}; }
+    case 'blow': { const t = blow(p, m.id, m.ok); return {reply:{t:'blown', ore:t || 0, ok:!!t, me:view(p)}}; }
     case 'forge': {
       let r;
       if (m.a === 'start') r = forgeStart(p, m.mat);
@@ -157,4 +165,9 @@ export function oreCapacity(seed, RMAX = 220, CW = 7.2) {
   }
   return Math.round(cells * 0.6);   // 大約四成在洞裡（空氣）挖不到
 }
-export const nextWorldId = id => { const m = /^(.*?)-(\d+)$/.exec(id); return m ? `${m[1]}-${+m[2] + 1}` : `${id}-2`; };
+export function nextWorldId(id) {
+  const m = /^(.*?)-(\d+)$/.exec(id);
+  const next = m ? `${m[1]}-${BigInt(m[2]) + 1n}` : `${id}-2`;
+  // 世界名最多 32 字元，接棒遇到滿長名稱時另取新名，隨同舊世界的紀錄一起存。
+  return next.length <= 32 ? next : 'w-' + crypto.randomUUID().replaceAll('-', '').slice(0, 28);
+}

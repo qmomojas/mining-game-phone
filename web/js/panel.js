@@ -8,29 +8,37 @@
     quench:{gyro:'把手機頂端朝下插進水桶，拿穩 1 秒（或按住下面的按鈕）。', stick:'按住「插進水裡」1 秒。', pc:'按住空白鍵（或滑鼠左鍵）1 秒。'},
   };
   const NAME = {cut:'切割輪廓', edge:'開刃研磨', hammer:'錘擊附魔', quench:'淬火定型'};
+  // 手機會從房間收到畫面資料。所有動態文字限用於文字節點，數值單獨檢查。
+  const text = v => typeof v === 'string' ? v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') : '';
+  const count = v => Number.isSafeInteger(v) && v >= 0 ? v : 0;
+  const stepName = step => typeof step === 'string' && Object.prototype.hasOwnProperty.call(NAME, step) ? NAME[step] : '';
   function html(m, mode) {
-    const me = m.me, R = m.rules; if (!me || !R) return '';
+    const me = m.me, R = m.rules; if (!me?.ore || !R) return '';
+    const ore = t => count(me.ore[t]), name = t => text(R.names?.[t]);
+    const budget = count(me.gold) + count(me.frag);
     let h = '';
     if (m.station === 'sell') {
-      h = '<h3>收購站</h3>' + [1, 2, 3, 4].map(t => `<div class="row"><span class="nm">${R.names[t]} × ${me.ore[t]}</span><span>${R.price[t]} 金/顆</span><button data-a="sell" data-ore="${t}" data-n="1" ${me.ore[t] ? '' : 'disabled'}>賣 1</button><button class="go" data-a="sell" data-ore="${t}" data-n="all" ${me.ore[t] ? '' : 'disabled'}>全賣</button></div>`).join('')
+      h = '<h3>收購站</h3>' + [1, 2, 3, 4].map(t => `<div class="row"><span class="nm">${name(t)} × ${ore(t)}</span><span>${count(R.price?.[t])} 金/顆</span><button data-a="sell" data-ore="${t}" data-n="1" ${ore(t) ? '' : 'disabled'}>賣 1</button><button class="go" data-a="sell" data-ore="${t}" data-n="all" ${ore(t) ? '' : 'disabled'}>全賣</button></div>`).join('')
         + '<button data-a="close">離開</button>';
     } else if (m.station === 'forge') {
       const f = me.forge, step = m.forge;
-      if (step) {
-        h = `<h3>${NAME[step]}${step === 'hammer' && f ? ` +${f.q}` : ''}</h3><p class="fine">${HOW[step][mode]}</p>`;
-        if (step === 'hammer') h += `<p class="fine">下一錘爆炸機率約 ${f ? Math.round(f.fail * 100) : 0}%。爆了材料全沒、退四分之一當碎片。</p>`
+      if (stepName(step)) {
+        h = `<h3>${stepName(step)}${step === 'hammer' && f ? ` +${count(f.q)}` : ''}</h3><p class="fine">${HOW[step][mode]}</p>`;
+        if (step === 'hammer') h += `<p class="fine">下一錘爆炸機率約 ${Number.isFinite(f?.fail) ? Math.round(f.fail * 100) : 0}%。爆了材料全沒、退四分之一當碎片。</p>`
           + `<button class="go" data-a="hammer">錘一下</button><button class="go" data-a="quench">淬火（收手、鎖定）</button>`;
         if (step === 'quench') h += '<button class="go hold" data-hold="1">按住：插進水裡</button>';
         h += '<button data-a="pause">暫停離開（回來可以繼續）</button>';
         if (step === 'hammer') h += '<button data-a="abort" class="danger">放棄這把</button>';
       }
-      else if (f) h = `<h3>鍛造坊</h3><p class="fine">你有一把鍛到一半的${R.material[f.mat].name}（+${f.q}，下一步：${NAME[f.step] || f.step}）。</p><button class="go" data-a="forgeResume">繼續鍛造</button><button data-a="abort" class="danger">放棄（退碎片）</button><button data-a="close">離開</button>`;
-      else h = '<h3>鍛造坊・選鋼胚</h3><p class="fine">鋼胚的礦決定鎬的等級；碎片可以抵金幣。</p>' + [1, 2, 3, 4].map(t => { const mt = R.material[t], can = me.ore[t] >= mt.ore && me.gold + me.frag >= mt.gold;
-        const why = can ? '' : [me.ore[t] < mt.ore ? `差 ${mt.ore - me.ore[t]} 顆${R.names[t]}` : '', me.gold + me.frag < mt.gold ? `差 ${mt.gold - me.gold - me.frag} 金幣（去收購站賣礦）` : ''].filter(Boolean).join('、');
-        return `<div class="row"><span class="nm">${mt.name}<br><small>${mt.ore} 顆${R.names[t]}＋${mt.gold} 金（你有 ${me.ore[t]} 顆）</small>${why ? `<br><span class="why">${why}</span>` : ''}</span><button class="go" data-a="forgeStart" data-mat="${t}" ${can ? '' : 'disabled'}>鍛造</button></div>`; }).join('')
+      else if (f) h = `<h3>鍛造坊</h3><p class="fine">你有一把鍛到一半的${text(R.material?.[count(f.mat)]?.name)}（+${count(f.q)}，下一步：${stepName(f.step) || text(f.step)}）。</p><button class="go" data-a="forgeResume">繼續鍛造</button><button data-a="abort" class="danger">放棄（退碎片）</button><button data-a="close">離開</button>`;
+      else h = '<h3>鍛造坊・選鋼胚</h3><p class="fine">鋼胚的礦決定鎬的等級；碎片可以抵金幣。</p>' + [1, 2, 3, 4].map(t => { const mt = R.material?.[t];
+        if (!count(mt?.ore) || count(mt.gold) !== mt.gold) return '';
+        const can = ore(t) >= mt.ore && budget >= mt.gold;
+        const why = can ? '' : [ore(t) < mt.ore ? `差 ${mt.ore - ore(t)} 顆${name(t)}` : '', budget < mt.gold ? `差 ${mt.gold - budget} 金幣（去收購站賣礦）` : ''].filter(Boolean).join('、');
+        return `<div class="row"><span class="nm">${text(mt.name)}<br><small>${mt.ore} 顆${name(t)}＋${mt.gold} 金（你有 ${ore(t)} 顆）</small>${why ? `<br><span class="why">${why}</span>` : ''}</span><button class="go" data-a="forgeStart" data-mat="${t}" ${can ? '' : 'disabled'}>鍛造</button></div>`; }).join('')
         + '<button data-a="close">離開</button>';
     }
-    if (m.region) h += `<button class="go" data-a="region">前往新礦區「${m.region}」</button>`;
+    if (m.region) h += `<button class="go" data-a="region">前往新礦區「${text(m.region)}」</button>`;
     return h;
   }
   // 綁按鈕：send(m) 送出動作；危險動作（放棄）要按兩次；按住型按鈕送 holdOn／holdOff
@@ -40,8 +48,26 @@
       if (d.a === 'sell') send({a:'sell', ore:+d.ore, n:d.n === 'all' ? 'all' : +d.n});
       else if (d.a === 'forgeStart') send({a:'forgeStart', mat:+d.mat});
       else send({a:d.a}); });
-    const hold = on => e => { const b = e.target.closest('button[data-hold]'); if (!b) return; e.preventDefault(); b.classList.toggle('pressed', on); send({a:on ? 'holdOn' : 'holdOff'}); };
-    el.addEventListener('pointerdown', hold(true)); el.addEventListener('pointerup', hold(false)); el.addEventListener('pointercancel', hold(false)); el.addEventListener('pointerleave', hold(false), true);
+    let held = null;
+    function release(e) {
+      if (!held || (e && held.id !== e.pointerId)) return;
+      held.button.classList.remove('pressed');
+      held = null;
+      send({a:'holdOff'});
+    }
+    el.addEventListener('pointerdown', e => {
+      const button = e.target.closest('button[data-hold]');
+      if (held || !button || button.disabled || e.button !== 0) return;
+      e.preventDefault();
+      held = {button, id:e.pointerId};
+      button.classList.add('pressed');
+      if (button.setPointerCapture) button.setPointerCapture(e.pointerId);
+      send({a:'holdOn'});
+    });
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(event, release);
+    window.addEventListener('blur', () => release());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+    return release;
   }
   root.Panel = {html, bind, HOW};
 })(typeof self !== 'undefined' ? self : this);

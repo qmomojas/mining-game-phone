@@ -2,50 +2,77 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#05070f">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b2025">
+<link rel="icon" href="data:,">
 <title>脈衝鎬・手機搖桿</title>
 <link rel="stylesheet" href="css/phone.css">
 </head>
 <body>
-<div id="start" class="screen">
-  <div class="brand">脈衝鎬<small>PHONE PICKAXE</small></div>
-  <p class="lead">把手機當成礦鎬握在手上，對著電腦螢幕揮下去。</p>
-  <label class="codebox">房間碼<input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
-  <label class="codebox">你的名字（別的玩家看得到，選填）<input id="pname" maxlength="12" autocomplete="nickname" spellcheck="false"></label>
-  <button id="go" class="big">開始・允許動作感測</button>
-  <p class="fine" id="why">iPhone 會跳出「動作與方向」的權限詢問，請按「允許」。</p>
-</div>
+<main id="start" class="screen">
+  <form id="pairForm" class="intro">
+    <svg class="crest" viewBox="0 0 160 96" aria-hidden="true">
+      <path fill="none" stroke="#68978a" d="M4 52h35l41-41 41 41h35M37 52l43 38 43-38"/>
+      <path fill="#e7bf73" d="M8 48l4 4-4 4-4-4zm144 0 4 4-4 4-4-4zM77 3l3-3 3 3-3 3z"/>
+      <g transform="rotate(32 80 49)">
+        <path fill="#8d542e" stroke="#f6d39a" stroke-width="2" d="M76 30h8v52l-4 4-4-4z"/>
+        <path stroke="#ffd572" stroke-width="3" d="M76 48l8-4m-8 12 8-4m-8 12 8-4m-8 12 8-4"/>
+        <path fill="#e6fcda" d="M33 52C42 16 104 10 127 44l-13 1C91 32 61 32 33 52"/>
+        <path fill="#6fbfbc" d="M33 52Q77 16 127 44L112 50Q77 32 33 52"/>
+        <path fill="#133237" stroke="#ebbe70" stroke-width="3" d="M65 29l15-14 15 14-15 14z"/>
+        <path fill="#90f9d9" d="M73 29l7-7 7 7-7 7z"/>
+      </g>
+    </svg>
+    <h1>脈衝鎬</h1>
+    <p class="lead">連上電腦，把手機變成礦鎬</p>
+    <label class="field">房間碼 <input id="code" required maxlength="8" placeholder="ABCD" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="next"></label>
+    <label class="field">礦工名字 <small>選填，其他玩家看得到</small>
+      <input id="pname" maxlength="12" placeholder="輸入暱稱" autocomplete="nickname" spellcheck="false" enterkeyhint="go">
+    </label>
+    <button id="go" class="primary" type="submit">開始・允許動作感測</button>
+    <button id="manual" type="button">只用觸控操作</button>
+    <p class="fine" id="why" role="status">握緊手機，與人和螢幕保持距離。<br>若瀏覽器詢問動作與方向權限，請按「允許」。</p>
+  </form>
+</main>
 
-<div id="pad" class="screen hidden">
+<main id="pad" class="screen hidden">
   <header>
-    <span id="conn" class="chip">連線中…</span>
-    <span id="room" class="chip dim"></span>
+    <span id="conn" class="chip" role="status">連線中…</span>
+    <span id="room"></span>
+    <button id="leave">換房</button>
   </header>
-  <div id="flash"><b id="flashBig">手機立起來</b><span id="flashSmall">螢幕對著自己，像握著鎬柄・走到岩壁前一步，往前劈下去，鎬尖碰到岩壁才挖得動</span></div>
-  <div id="power" class="power"><i></i><span>力道</span></div>
-  <button id="zero" class="zero">歸零</button>
-  <div id="motionWarn" class="warn hidden">手機沒有傳出動作感測：請到「設定 › Safari › 進階 › 網站資料」或「設定 › Safari › 動作與方向取用」打開，再重新整理。現在可以先用下面的「點我挖」。</div>
-  <div class="controls">
-    <div id="stick" class="stick"><div id="knob" class="knob"></div><small>上下＝前進後退・左右＝轉身</small></div>
+  <div id="wallet"><span><b id="pGold">0</b> 金幣</span><span id="pFrag"></span><em id="pPick">鐵鎬</em></div>
+  <div class="feedback">
+    <div id="flash" role="status"><b id="flashBig">握緊手機</b><span id="flashSmall">螢幕朝向自己，手機直立後按歸零</span></div>
+    <div id="power" class="power"><i></i></div>
+    <p id="motionWarn" class="warn hidden" role="status"></p>
   </div>
-  <div id="wallet" class="wallet"><b id="pGold">0</b> 金幣<span id="pFrag"></span><em id="pPick">鐵鎬</em></div>
+  <div class="controls">
+    <div id="stick" role="group" aria-label="上下前進後退，左右轉身">
+      <span class="n">前進</span><span class="s">後退</span><span class="w">左轉</span><span class="e">右轉</span>
+      <div id="knob"></div>
+    </div>
+  </div>
+  <div class="actions">
+    <button id="zero">歸零</button>
+    <button id="tapDig" class="primary">揮鎬</button>
+    <button id="home">按住 1 秒回村</button>
+  </div>
   <div id="panel" class="panel hidden"></div>
-  <div id="dust" class="dust hidden">
-    <b>對手機吹氣，把礦吹乾淨！</b>
+  <div id="dust" class="hidden" role="dialog" aria-label="清除岩灰">
+    <b>吹氣或擦掉岩灰</b>
     <span id="dustOre"></span>
     <div class="bar"><i id="dustBar"></i></div>
-    <div id="rub" class="rub">沒辦法出聲？用手指在這裡來回擦</div>
-    <button id="micOn" class="chip btn">開麥克風（吹氣）</button>
+    <div id="rub">用手指在這裡來回擦</div>
+    <button id="micOn">開啟麥克風吹氣</button>
+    <small>只在清灰時收音，聲音不離開手機。</small>
   </div>
-  <button id="home" class="home">按住 1 秒：回村（賣礦・鍛造）</button>
-  <button id="tapDig" class="tapdig">點我挖（測試用）</button>
-  <details id="dbg"><summary>感測數值（調手感用）</summary>
+  <details id="dbg" class="hidden"><summary>感測數值</summary>
     <div class="meters"><div>加速度 <i id="mAcc"></i><em id="vAcc">0</em></div><div>角速度 <i id="mGyro"></i><em id="vGyro">0</em></div></div>
     <p id="last" class="fine">還沒有動作</p>
-    <button id="rec" class="chip btn">錄 5 秒動作傳到電腦</button>
+    <button id="rec">錄 5 秒動作傳到電腦</button>
   </details>
-</div>
+</main>
 
 <script src="js/gesture.js"></script>
 <script src="js/feel.js"></script>

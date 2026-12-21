@@ -7,7 +7,7 @@
     try {
       if (!ac) { const C = root.AudioContext || root.webkitAudioContext; if (!C) return false; ac = new C(); master = ac.createGain(); master.gain.value = 0.9; master.connect(ac.destination);
         const n = ac.sampleRate; noiseBuf = ac.createBuffer(1, n, n); const d = noiseBuf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; }
-      if (ac.state === 'suspended') ac.resume();
+      if (ac.state === 'suspended' || ac.state === 'interrupted') ac.resume().catch(() => {});
       // iOS：在點擊裡播一個無聲的音，之後才放得出聲音
       const o = ac.createOscillator(), g = ac.createGain(); g.gain.value = 0.0001; o.connect(g).connect(master); o.start(); o.stop(ac.currentTime + 0.02);
       return true;
@@ -54,17 +54,31 @@
     const loud = rms > Math.max(0.06, (base || 0.01) * 5);
     return {rms, flat, blowing: loud && flat > 0.18};
   }
-  let mic = null;
+  // 權限提示可能比清灰任務久。即使使用者在離開後才允許，也立刻關掉那次串流。
+  let mic = null, micRequest = 0;
+  function micStop() {
+    micRequest++;
+    if (!mic) return;
+    mic.stream.getTracks().forEach(track => track.stop());
+    mic.src.disconnect();
+    mic = null;
+  }
   async function micStart() {
     if (mic) return true;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+    if (!unlock()) return false;
+    const request = ++micRequest;
+    let stream;
     try {
-      unlock();
-      const stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+      stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+      if (request !== micRequest) return false;
       const src = ac.createMediaStreamSource(stream), an = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0; src.connect(an);
-      mic = {stream, an, td:new Float32Array(an.fftSize), db:new Float32Array(an.frequencyBinCount), sp:new Float32Array(an.frequencyBinCount), base:0, n:0};
+      mic = {stream, src, an, td:new Float32Array(an.fftSize), db:new Float32Array(an.frequencyBinCount), sp:new Float32Array(an.frequencyBinCount), base:0, n:0};
       return true;
     } catch (e) { return false; }
+    finally {
+      if (stream && mic?.stream !== stream) stream.getTracks().forEach(track => track.stop());
+    }
   }
   // 讀一格：回傳 {rms, flat, blowing}；前 0.5 秒當作環境噪音的基準
   function micRead() {
@@ -75,6 +89,6 @@
     if (!r.blowing) { mic.n++; mic.base += (r.rms - mic.base) / Math.min(mic.n, 30); }
     return r;
   }
-  const api = {unlock, play, buzz, micStart, micRead, blowFrame, get micOn() { return !!mic; }, get audio() { return ac ? ac.state : 'none'; }, log};
+  const api = {unlock, play, buzz, micStart, micStop, micRead, blowFrame, get micOn() { return !!mic; }, get audio() { return ac ? ac.state : 'none'; }, log};
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Feel = api;
 })(typeof self !== 'undefined' ? self : this);

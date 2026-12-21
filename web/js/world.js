@@ -6,17 +6,21 @@
   const T = root.THREE;
   // ---- 小工具：雜湊、2D/3D 雜訊 ----
   // 整數雜湊：每個瀏覽器、伺服器算出來都一模一樣（Math.sin 在不同 JS 引擎的尾數可能不同，會讓礦脈分布對不上）
-  let SEEDMIX = 0;
-  function ih(x, y, z) { let h = (Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1440662683) ^ SEEDMIX) | 0;
-    h = Math.imul(h ^ (h >>> 13), 1274126177); h = Math.imul(h ^ (h >>> 16), 2246822519); h ^= h >>> 15; return (h >>> 0) / 4294967296; }
-  const hash = (x, y) => ih(Math.floor(x * 64), Math.floor(y * 64), 7);
-  const h3 = (x, y, z) => ih(x, y, z);
-  function noise3(x, y, z) {
-    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z), fx = x - ix, fy = y - iy, fz = z - iz;
-    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz), L = (a, b, t) => a + (b - a) * t;
-    return L(L(L(h3(ix, iy, iz), h3(ix + 1, iy, iz), u), L(h3(ix, iy + 1, iz), h3(ix + 1, iy + 1, iz), u), v),
-             L(L(h3(ix, iy, iz + 1), h3(ix + 1, iy, iz + 1), u), L(h3(ix, iy + 1, iz + 1), h3(ix + 1, iy + 1, iz + 1), u), v), w);
+  // 同一個程序可以同時承載多個礦區，種子只屬於這一個世界。
+  function noiseFor(SEEDMIX) {
+    function ih(x, y, z) { let h = (Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 1440662683) ^ SEEDMIX) | 0;
+      h = Math.imul(h ^ (h >>> 13), 1274126177); h = Math.imul(h ^ (h >>> 16), 2246822519); h ^= h >>> 15; return (h >>> 0) / 4294967296; }
+    const hash = (x, y) => ih(Math.floor(x * 64), Math.floor(y * 64), 7);
+    const h3 = (x, y, z) => ih(x, y, z);
+    function noise3(x, y, z) {
+      const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z), fx = x - ix, fy = y - iy, fz = z - iz;
+      const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz), L = (a, b, t) => a + (b - a) * t;
+      return L(L(L(h3(ix, iy, iz), h3(ix + 1, iy, iz), u), L(h3(ix, iy + 1, iz), h3(ix + 1, iy + 1, iz), u), v),
+               L(L(h3(ix, iy, iz + 1), h3(ix + 1, iy, iz + 1), u), L(h3(ix, iy + 1, iz + 1), h3(ix + 1, iy + 1, iz + 1), u), v), w);
+    }
+    return {hash, noise3};
   }
+  const {hash, noise3} = noiseFor(0);
   // 只用加減乘除和 sqrt（IEEE 規定要精確捨入）寫的 sin/cos/長度：每個 JS 引擎結果都一樣，礦坑形狀才會全服一致
   function dsin(x) { const TP = 6.283185307179586; x = x - Math.floor(x / TP + 0.5) * TP; const x2 = x * x;
     return x * (1 - x2 / 6 * (1 - x2 / 20 * (1 - x2 / 42 * (1 - x2 / 72 * (1 - x2 / 110 * (1 - x2 / 156)))))); }
@@ -34,7 +38,7 @@
 
   // opt.seed：世界建立時伺服器隨機抽的種子（32 位元整數）。同一個種子 = 同一座礦：地形、礦脈分布完全一樣。
   function makeWorld(scene, opt = {}) {
-    const SEED = (opt.seed >>> 0) || 1; SEEDMIX = Math.imul(SEED, 2654435761) | 0;
+    const SEED = (opt.seed >>> 0) || 1; const {hash, noise3} = noiseFor(Math.imul(SEED, 2654435761) | 0);
     const C = 0.6, CH = 12, NY = 48, PY = NY + 1, YB = -14.4, CW = CH * C, RMAX = opt.radius || 220;
     const KEY = (cx, cz) => (cx + 2048) * 4096 + (cz + 2048);
     // ---- 天然洞道：從大廳往外蜿蜒、慢慢往下；每隔一段鼓成一個大洞窟 ----
@@ -89,20 +93,41 @@
     const li = (i, j, k) => i + CH * (j + PY * k);
     function genChunk(cx, cz) {
       const N = CH * PY * CH, d = new Float32Array(N), m = new Uint8Array(N), u = new Uint8Array(N);
-      for (let k = 0; k < CH; k++) for (let i = 0; i < CH; i++) for (let j = 0; j < PY; j++) d[li(i, j, k)] = baseD((cx * CH + i) * C, YB + j * C, (cz * CH + k) * C, j);
+      // On the server only cells inside ore candidates need density.
+      if (!scene) d.fill(NaN);
+      else for (let k = 0; k < CH; k++) for (let i = 0; i < CH; i++) for (let j = 0; j < PY; j++) d[li(i, j, k)] = baseD((cx * CH + i) * C, YB + j * C, (cz * CH + k) * C, j);
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const bl of blobsOf(cx + a, cz + b)) {
         const i0 = Math.max(0, Math.floor((bl.x - bl.rad) / C) - cx * CH), i1 = Math.min(CH - 1, Math.ceil((bl.x + bl.rad) / C) - cx * CH);
         const k0 = Math.max(0, Math.floor((bl.z - bl.rad) / C) - cz * CH), k1 = Math.min(CH - 1, Math.ceil((bl.z + bl.rad) / C) - cz * CH);
         const j0 = Math.max(1, Math.floor((bl.y - bl.rad - YB) / C)), j1 = Math.min(NY - 1, Math.ceil((bl.y + bl.rad - YB) / C));
         for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
           const px = (cx * CH + i) * C, py = YB + j * C, pz = (cz * CH + k) * C, n = li(i, j, k);
+          if (!scene && Number.isNaN(d[n])) d[n] = baseD(px, py, pz, j);
           const ex = px - bl.x, ey = (py - bl.y) * 1.2, ez = pz - bl.z;
           if (d[n] > 0 && d[n] < 8 && Math.sqrt(ex * ex + ey * ey + ez * ez) + noise3(px * 1.3, py * 1.3, pz * 1.3) * 0.5 < bl.rad) { m[n] = bl.t; d[n] += ORE[bl.t].hard; }
         }
       }
       return {d, m, u, dirty:false};
     }
-    function chunk(cx, cz) { const k = KEY(cx, cz); if (k === lastK) return lastS; let s = store.get(k); if (!s) { s = genChunk(cx, cz); store.set(k, s); } lastK = k; lastS = s; return s; }
+    // Keep historical hits in commit order per column. First access (including
+    // density queries and neighbours of a mesh) catches up before any live hit.
+    const pending = new Map();
+    function chunk(cx, cz) {
+      const k = KEY(cx, cz);
+      if (k === lastK) return lastS;
+      let s = store.get(k);
+      if (!s) {
+        s = genChunk(cx, cz);
+        const history = pending.get(k);
+        if (history) {
+          for (const c of history) carveChunk(s, cx, cz, c);
+          pending.delete(k);
+        }
+        store.set(k, s);
+      }
+      lastK = k; lastS = s;
+      return s;
+    }
     const dAt = (i, j, k) => { if (j < 0 || j > NY) return 9; const cx = Math.floor(i / CH), cz = Math.floor(k / CH); return chunk(cx, cz).d[li(i - cx * CH, j, k - cz * CH)]; };
     function sample(x, y, z) {
       const fx = x / C, fy = (y - YB) / C, fz = z / C, i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz);
@@ -113,6 +138,36 @@
     function oreProx(x, y, z) { let best = 9, bt = 0; const cx = Math.floor(x / CW), cz = Math.floor(z / CW);
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const bl of blobsOf(cx + a, cz + b)) { const d = Math.hypot(x - bl.x, (y - bl.y) * 1.2, z - bl.z) - bl.rad; if (d < best) { best = d; bt = bl.t; } }
       return [best, bt]; }
+
+    const FLOOR_CUT = 0.3;
+    const erode = (old, dd, R, power) => old - power * (1 - (dd / R) * (dd / R));
+    // The Worker uses exactly the same seeded veins and Float32 rounding.
+    // Keep only ore-bearing cells in memory. A null scene never loads Three.js.
+    if (!scene) {
+      function deposits(cx, cz) {
+        const {d, m} = genChunk(cx, cz), out = [];
+        for (let n = 0; n < m.length; n++) if (m[n]) {
+          out.push(cx * CH + n % CH, Math.floor(n / CH) % PY, cz * CH + Math.floor(n / (CH * PY)), d[n], m[n]);
+        }
+        return new Float32Array(out);
+      }
+      // With a tally this is a read-only quote. Only a committed log record
+      // may change the cached cells. A floor strike removes ore but not rock.
+      function affect(cells, [x, y, z, R, power, ry], tally) {
+        for (let i = 0; i < cells.length; i += 5) {
+          const old = cells[i+3], t = cells[i+4];
+          if (old <= 0 || old >= 8) continue;
+          const py = YB + cells[i+1] * C;
+          const dd = len3(cells[i]*C - x, (py - y)*ry, cells[i+2]*C - z);
+          if (dd >= R) continue;
+          const next = erode(old, dd, R, power), floor = py < y - FLOOR_CUT;
+          if (floor && next > 0) continue;
+          if (!tally) cells[i+3] = next;
+          else if ((floor ? next : Math.fround(next)) <= 0) tally[t]++;
+        }
+      }
+      return {deposits, affect, chunkWidth:CW};
+    }
 
     // ---- 外觀 ----
     const rockMat = Grotto.rock(), decor = Grotto.landscape(scene, worms, hash, CW);
@@ -164,30 +219,69 @@
     function drop(key) { const me = meshes.get(key); if (me) { scene.remove(me); me.geometry.dispose(); list.splice(list.indexOf(me), 1); } meshes.delete(key); decor.drop(key); }
 
     // ---- 挖：橢球範圍內密度減掉（平頂衰減）；回傳挖出的礦格數 ----
-    const FLOOR_CUT = 0.3;
-    function carve(p, R, power, ry = 0.75, remesh = true) {
-      const Ry = R / ry, i0 = Math.floor((p.x - R) / C), i1 = Math.ceil((p.x + R) / C), k0 = Math.floor((p.z - R) / C), k1 = Math.ceil((p.z + R) / C);
-      const j0 = Math.max(1, Math.floor((p.y - Ry - YB) / C)), j1 = Math.min(NY - 1, Math.ceil((p.y + Ry - YB) / C));
-      let solid = 0, hard = 0; const mined = [0, 0, 0, 0, 0];
-      for (let k = k0 - 1; k <= k1 + 1; k++) for (let i = i0 - 1; i <= i1 + 1; i++) {
-        const cx = Math.floor(i / CH), cz = Math.floor(k / CH), s = chunk(cx, cz), il = i - cx * CH, kl = k - cz * CH;
+    function carveChunk(s, cx, cz, c, hit) {
+      const {x, y, z, R, power, ry, j0, j1} = c;
+      const ox = cx * CH, oz = cz * CH;
+      const i0 = Math.max(c.i0, ox), i1 = Math.min(c.i1, ox + CH - 1);
+      const k0 = Math.max(c.k0, oz), k1 = Math.min(c.k1, oz + CH - 1);
+      for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) {
         for (let j = j0; j <= j1; j++) {
-          const n = li(il, j, kl), dd = len3(i * C - p.x, (YB + j * C - p.y) * ry, k * C - p.z);
+          const n = li(i - ox, j, k - oz), dd = len3(i * C - x, (YB + j * C - y) * ry, k * C - z);
           if (dd < R + C * 1.5) s.u[n] = 1;
           if (dd >= R) continue;
-          if (YB + j * C < p.y - FLOOR_CUT) {   // 地面以下：岩石不挖（地面不會凹），但礦會被敲出來——礦變回岩石、算礦（2026-12-20 使用者：地面的礦要挖得到、地面不要壞）
+          if (YB + j * C < y - FLOOR_CUT) {   // 地面以下：岩石不挖（地面不會凹），但礦會被敲出來
             const m0 = s.m[n], old = s.d[n];
-            if (m0 && old > 0 && old < 8 && old - power * (1 - (dd / R) * (dd / R)) <= 0) { s.m[n] = 0; mined[m0]++; solid++; s.dirty = true; }
-            continue; }
-          const old = s.d[n]; if (old <= 0) continue; if (old >= 8) { hard++; continue; }
-          solid++; const w = 1 - (dd / R) * (dd / R); s.d[n] -= power * w; s.dirty = true;
-          if (s.d[n] <= 0 && s.m[n]) { mined[s.m[n]]++; }
+            if (m0 && old > 0 && old < 8 && erode(old, dd, R, power) <= 0) {
+              s.m[n] = 0;
+              if (hit) { hit.mined[m0]++; hit.solid++; }
+            }
+            continue;
+          }
+          const old = s.d[n];
+          if (old <= 0) continue;
+          if (old >= 8) { if (hit) hit.hard++; continue; }
+          s.d[n] = erode(old, dd, R, power);
+          if (hit) {
+            hit.solid++;
+            if (s.d[n] <= 0 && s.m[n]) hit.mined[s.m[n]]++;
+          }
         }
       }
-      if (!solid) return {solid:0, hard, mined};
-      for (let cz = Math.floor((k0 - 2) / CH); cz <= Math.floor((k1 + 1) / CH); cz++) for (let cx = Math.floor((i0 - 2) / CH); cx <= Math.floor((i1 + 1) / CH); cx++) { const s = store.get(KEY(cx, cz)); if (s) { s.dirty = true; if (remesh && meshes.has(KEY(cx, cz))) meshChunk(cx, cz); } }
+    }
+    function applyCarve({x, y, z}, R, power, ry, remesh, hit) {
+      // Include the one-cell margin for freshly exposed faces. Copy coordinates
+      // once per record since callers may reuse a mutable Three.js vector.
+      const i0 = Math.floor((x - R) / C) - 1, i1 = Math.ceil((x + R) / C) + 1;
+      const k0 = Math.floor((z - R) / C) - 1, k1 = Math.ceil((z + R) / C) + 1;
+      const j0 = Math.max(1, Math.floor((y - R / ry - YB) / C)), j1 = Math.min(NY - 1, Math.ceil((y + R / ry - YB) / C));
+      const c = {x, y, z, R, power, ry, i0, i1, j0, j1, k0, k1};
+      const cx1 = Math.floor(i1 / CH), cz1 = Math.floor(k1 / CH);
+      let applied = false;
+      for (let cz = Math.floor(k0 / CH); cz <= cz1; cz++) for (let cx = Math.floor(i0 / CH); cx <= cx1; cx++) {
+        const key = KEY(cx, cz), s = hit ? chunk(cx, cz) : store.get(key);
+        if (s) {
+          carveChunk(s, cx, cz, c, hit);
+          applied = true;
+        } else {
+          const history = pending.get(key);
+          if (history) history.push(c);
+          else pending.set(key, [c]);
+        }
+      }
+      if (!applied || (hit && !hit.solid)) return;
+      // Each mesh also reads the first row of its +x and +z neighbours.
+      for (let cz = Math.floor((k0 - 1) / CH); cz <= cz1; cz++) for (let cx = Math.floor((i0 - 1) / CH); cx <= cx1; cx++) {
+        const key = KEY(cx, cz), s = store.get(key);
+        if (!s) continue;
+        s.dirty = true;
+        if (remesh && meshes.has(key)) meshChunk(cx, cz);
+      }
       if (remesh) rebuildDeco();
-      return {solid, hard, mined};
+    }
+    function carve(p, R, power, ry = 0.75, remesh = true) {
+      const hit = {solid:0, hard:0, mined:[0, 0, 0, 0, 0]};
+      applyCarve(p, R, power, ry, remesh, hit);
+      return hit;
     }
     // 從 o 沿 dir 找第一個岩面（最遠 maxD）
     function raycast(o, dir, maxD = 3.4) { let prev = 0;
@@ -206,11 +300,13 @@
     }
     // 重播別人（或自己上次）的挖掘紀錄：只改資料、標記要重建，不立刻建網格
     function replay(p, R, power, ry) { return carve(p, R, power, ry, false); }
+    // 讀取已結算的歷史紀錄：未載入的區塊延後處理，不重算獎勵。
+    function restore(p, R, power, ry = 0.75) { applyCarve(p, R, power, ry, false, null); }
     // 找玩家附近的礦藏（給「閃光引導」用；只讀，不改任何資料）
     function blobsNear(x, z, r) { const out = [], n = Math.ceil(r / CW) + 1, cx = Math.floor(x / CW), cz = Math.floor(z / CW);
       for (let b = -n; b <= n; b++) for (let a = -n; a <= n; a++) for (const bl of blobsOf(cx + a, cz + b)) if ((bl.x - x) * (bl.x - x) + (bl.z - z) * (bl.z - z) < r * r) out.push(bl);
       return out; }
-    return {seed:SEED, sample, carve, replay, raycast, stream, oreProx, blobsNear, ORE, meshes:list, worms, HALL, RMAX, C, YB, get loaded() { return store.size; }};
+    return {seed:SEED, sample, carve, replay, restore, raycast, stream, oreProx, blobsNear, ORE, meshes:list, worms, HALL, RMAX, C, YB, get loaded() { return store.size; }};
   }
   root.MineWorld = {makeWorld, ORE, noise3, hash};
-})(self);
+})(globalThis);

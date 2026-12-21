@@ -22,26 +22,27 @@ function game(art) {
   return runtime;
 }
 
-// Seeded regression fixtures from main 42bdc0a. Exclude colours, normals and props.
+// Recorded from main c0b2c23 with floor protection (e55a2d7, 71f0598).
+// Exclude colours, normals and props.
 // Round proximity only: oreProx uses Math.hypot for the non-authoritative hint.
 const baseline = {
   10: [
     'fbef11b8cbac94cbb967ce909535919a6f927ef8c4a84b7a96d3f0979b97c119',
     [
-      [23, 0, 0, 0, 0, 0],
-      [17, 0, 2, 0, 0, 0],
-      [40, 0, 0, 0, 0, 0],
+      [9, 0, 0, 0, 0, 0],
+      [5, 0, 2, 0, 0, 0],
+      [28, 0, 0, 0, 0, 0],
     ],
-    '71b596acc5d7dd4a9c58005c2fe4fb833e7a653fd345368cc4865e455608457b',
+    'c7d4557232a3152921afdff32bb3e2a3ec6794e03acb3f5491739c7a91d688bd',
   ],
   424242: [
     '10712bb0cbb93aeb4b5e154d105632703e885f4d74ecd7e5e953f80a0887e964',
     [
-      [7, 0, 0, 0, 0, 0],
-      [6, 0, 0, 0, 0, 0],
-      [36, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0],
+      [0, 0, 0, 0, 0, 0],
+      [24, 0, 0, 0, 0, 0],
     ],
-    '10126b88c090bf9c62bb9437af392adb4ced0d7a1e483603df00364fde9d5a50',
+    'c9811c53c8ebc7758190f13d52c52f67a32aa52f405c838af6edfe08899835d5',
   ],
 };
 function snapshot(world, centre) {
@@ -104,6 +105,21 @@ function checkWorld({ THREE, MineWorld }, seed) {
   const replay = make();
   assert.deepEqual(run(replay, 'replay'), result);
   assert.equal(snapshot(replay, centre), after, 'replayed mesh, densities and ore hints');
+
+  // Receive the same log before streaming. Only one column has been sampled
+  // when the last strike overlaps four columns at (7.2, -14.4).
+  const restored = make();
+  const p = new THREE.Vector3();
+  for (const [i, xyz] of strikes.entries()) {
+    restored.restore(p.fromArray(xyz), 1.15, 1.17, 0.7);
+    assert.equal(restored.loaded, i === 0 ? 0 : 1);
+    if (i === 0) restored.sample(8, 1, -12);
+  }
+  p.set(0, 0, 0); // Reusing the network vector must not move queued hits.
+  assert.equal(snapshot(restored, centre), after, 'deferred mesh, densities and ore hints');
+  const strata = w => w.meshes.map(m => m.geometry.attributes.strata.array);
+  assert.deepEqual(strata(restored), strata(replay), 'exposed ore and fresh faces across seams');
+  assert.deepEqual(run(restored, 'carve'), run(replay, 'carve'), 'live strikes after deferred replay');
 }
 
 function checkKit({ THREE, Grotto }) {
