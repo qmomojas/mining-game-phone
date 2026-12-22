@@ -730,7 +730,7 @@
     prepareOverlay();
     focus = vein; survey = selected;
     Resonance.start({
-      sigil:ME?.pick.sigil, q:ME?.pick.q || 0, audio:ac,
+      sigil:ME?.pick.sigil, q:ME?.pick.q || 0, audio:ac, paired:padOn,
       onHit({good,chain}) {
         // Impact on the judged beat. Animate only the follow-through.
         swing={t:clock-.22,kind:'swing',dir:'down',dur:.48,done:true};

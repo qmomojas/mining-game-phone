@@ -5,14 +5,16 @@
 
   // Schedule against a single clock. A slow frame or early tap cannot move
   // the next beat. The gold band's two edges are the actual timing limits.
-  function pattern(sigil, q) {
-    const bonus = (sigil === 'echo' ? 65 : 0) + Math.min(6, Math.max(0, q || 0)) * 5;
+  function pattern(sigil, q, paired) {
+    // The paired phone crosses a second socket before the screen receives a
+    // tap. Show the allowance in the actual band and keep a gap between beats.
+    const bonus = (paired ? 60 : 0) + (sigil === 'echo' ? 65 : 0) + Math.min(6, Math.max(0, q || 0)) * 5;
     let start = 0;
     return [1450, 990, 890].map((length, i) => {
       const duration = length + (i ? (Math.random() - .5) * 160 : 0);
       const target = start + duration;
       const beat = {start, target, end:target + END, speed:73 / duration,
-        tolerance:(i ? 170 : 215) + bonus, note:[440, 554.37, 659.25][i]};
+        tolerance:Math.min(END - 30, (i ? 170 : 215) + bonus), note:[440, 554.37, 659.25][i]};
       start = beat.end;
       return beat;
     });
@@ -154,9 +156,9 @@
 
   function cancel() { if (session) finish(session); }
 
-  function start({sigil, q, onHit, onEnd, audio}) {
+  function start({sigil, q, onHit, onEnd, audio, paired}) {
     if (session) return;
-    const beats = pattern(sigil, q), reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const beats = pattern(sigil, q, paired), reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const s = session = {...mount(reduced), pattern:beats, index:0, beat:beats[0], hits:0, best:0, chain:0,
       onHit, onEnd, reduced, audio, tones:[], events:new AbortController(), origin:performance.now()};
     const strike = s.el.querySelector('.res-tap'), close = s.el.querySelector('.res-close');

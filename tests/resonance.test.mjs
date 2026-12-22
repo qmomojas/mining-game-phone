@@ -61,6 +61,17 @@ test('a late frame cannot shift beats or mine skipped notes', () => {
   assert.deepEqual(idle.log, [{best:0, hits:0}]);
 });
 
+test('paired play allows a bounded relay delay without crossing beat boundaries', () => {
+  for (const [paired,offset,good] of [[false,210,false],[true,210,true],[true,231,false]]) {
+    const {tap,log} = fixture({paired});
+    tap(2810 + offset);
+    assert.equal(log[0].good,good);
+  }
+  const {tap,log} = fixture({paired:true,sigil:'echo',q:6});
+  tap(1450 + 350);
+  assert.deepEqual(log,[{good:false,chain:0,beat:1}]);
+});
+
 test('echo and quality widen the timing window with a cap, and cancellation stops hits', () => {
   for (const [sigil,q,offset,good] of [
     ['rift', 0, 171, false], ['echo', 0, 230, true], ['star', 4, 190, true],

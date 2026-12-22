@@ -90,8 +90,12 @@ def run(page):
     page.evaluate("""recv({t:'trail',text:'銅頁鎬 · 再挖 4 顆',action:'找礦',near:true});
         recv({t:'prox',d:1.2}); recv({t:'hit',prog:0.65})""")
     assert page.inner_text('#trailDistance') == '1.2 m'
-    page.tap('#padListen')
+    page.hover('#padListen')
+    page.mouse.down()
     assert page.evaluate("sent.at(-1).t === 'act' && sent.at(-1).a === 'listen'")
+    page.mouse.up()
+    page.tap('#padListen')
+    assert page.evaluate("sent.filter(m => m.a === 'listen').length === 2")
     assert page.inner_text('#flashBig') == '裂開 65%'
     assert page.locator('#power').evaluate("el => el.style.getPropertyValue('--v')") == '65%'
     page.evaluate("recv({t:'hit',ore:1,n:2,total:3})")

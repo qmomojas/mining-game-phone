@@ -414,10 +414,20 @@
   let ST = null, gotOrient = false;   // gotOrient：這支手機有沒有陀螺儀姿態
   const act = m => { net && net.send(Object.assign({t:'act'}, m)); Feel.buzz(10); };
   const panel = $('panel'), releaseHold = Panel.bind(panel, act);
-  $('padListen').onclick = () => {
+  function sendBeat() {
     if (!hasScreen() || ST?.forge) return;
     releaseControls();
     act({a:'listen'});
+  }
+  // Send on contact. A normal click waits for release and adds the entire
+  // duration of the tap to the relay delay.
+  $('padListen').onpointerdown = e => {
+    if (e.button || !e.isPrimary) return;
+    e.preventDefault();
+    sendBeat();
+  };
+  $('padListen').onclick = e => {
+    if (!e.detail && !e.pointerType) sendBeat();
   };
   function stickLabels(step) {
     const labels = step === 'edge' ? ['加壓', '放鬆', '往左', '往右'] :
