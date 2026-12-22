@@ -13,6 +13,27 @@
   const count = v => Number.isSafeInteger(v) && v >= 0 ? v : 0;
   const stepName = step => typeof step === 'string' && Object.prototype.hasOwnProperty.call(NAME, step) ? NAME[step] : '';
   const tiers = [1, 2, 3, 4];
+  const ranks = ['', 'Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ'];
+  const icons = [
+    '',
+    '<path fill="#953e24" d="M5 28 18 12 38 5 56 19 59 44 35 57 9 50Z"/><path fill="#d87d36" d="m5 28 28-8 23-1-13 16-32 8Z"/><path fill="#ffc569" d="m5 28 13-16 20-7 18 14-30 1Z"/><path fill="#ffefd1" d="m5 28 13-16 20-7-19 11 7 4Z"/><path fill="#59cabe" d="m7 34 15-4 9 5 15-11 11-2-12 6-15 12-9-6-13 4Z"/><path fill="#eaa659" d="m8 43 17 2 23-7 9-11-6 13-18 10Z"/>',
+    '<path fill="#258574" d="M12 39 6 21l13 5 7-5L40 3l5 24 14-7-8 25-19 13Z"/><path fill="#82dfa4" d="m6 21 13 5 9 26Zm26 36 13-30 14-7ZM25 46 21 20 40 3 30 18Z"/><path fill="#d4ffe4" d="M6 21l13 5 4 10ZM21 20 40 3 30 18ZM45 27l14-7-9 12Z"/><path fill="#40c19a" d="M30 18 40 3l-6 33-8 16Z"/><path fill="#49a675" d="M32 57 59 20 51 45Z"/>',
+    '<path fill="#943438" d="m7 45 4-20L26 5l18 6 13 21-6 18-22 9Z"/><path fill="#f15b31" d="M11 25 26 5l18 6-9 11-3 12-14 11ZM33 56l14-30 10 6-6 18Z"/><path fill="#ffa23c" d="M10 25 26 5l18 6-17 2-9 13ZM18 45l14-11 12-23-9 23-6 6-4 18ZM47 26l10 6-7 5-8 6Z"/><path fill="#ffdf8c" d="M26 5 11 25l17-12 16-2ZM18 45l14-11-7 10v14Z"/>',
+    '<path fill="#784fa4" d="M3 25 20 9l23-3 18 20-32 32Z"/><path fill="#ac8cf9" d="M3 25 20 9l2 19 7 30ZM22 28l21-22-2 22-12 30Z"/><path fill="#79d8f8" d="M3 25 20 9l23-3-20 19ZM61 26 29 58l12-30Z"/><path fill="#ffaddd" d="M3 25 20 9l23-3-13 8ZM43 6l18 20-20 2Z"/><path fill="#fbf3ff" d="M3 25 30 14l-8 14ZM43 6l6 17 12 3-14 1-6 12 1-12-12-4 12-2Z"/>',
+  ];
+  // Only fixed artwork, never player text, goes through HTML parsing.
+  const stone = t => `<svg class="mk-stone" viewBox="0 0 64 64" aria-hidden="true">${icons[t]}</svg>`;
+  const sigils = {
+    echo:['回聲','聽脈的命中時間更長'],
+    rift:['裂地','聽脈命中時擴大開鑿範圍'],
+    star:['星引','採到礦石時，多掉一顆的機率增加 20 個百分點']
+  };
+  function imprints() {
+    return `<fieldset class="imprints"><legend>選鎬印 · 淬火後生效</legend>` +
+      Object.entries(sigils).map(([id,[title,note]]) =>
+        `<label><input type="radio" name="sigil" value="${id}" ${id==='echo'?'checked':''}><span>${title}</span><small>${note}</small></label>`
+      ).join('')+'</fieldset>';
+  }
 
   // 目標只依當下帳本和伺服器配方推算。先保留鋼胚，再用餘礦補差額。
   function goal(me, rules) {
@@ -81,9 +102,10 @@
     const budget = count(me.gold) + count(me.frag), g = goal(me, R);
     let h = '';
     if (m.station === 'sell') {
-      h = '<h3>收購站</h3>' + nextStep(g, true, name) + tiers.map(t => {
+      h = '<h3>收購站</h3>' + nextStep(g, true, name) +
+        '<button data-a="market">' + (mode === 'stick' || mode === 'gyro' ? '在主畫面開啟交易所' : '前往交易所 · 玩家自訂價格') + '</button>' + tiers.map(t => {
         const keep = g?.tier === t && ore(t) > 0;
-        return `<div class="row"><span class="nm">${name(t)} × ${ore(t)}<small>${count(R.price?.[t])} 金／顆${keep ? `　留 ${Math.min(ore(t), g.need)} 顆` : ''}</small></span>
+        return `<div class="row"><span class="nm">${stone(t)}${ranks[t]} · ${name(t)} × ${ore(t)}<small>${count(R.price?.[t])} 金／顆${keep ? `　留 ${Math.min(ore(t), g.need)} 顆` : ''}</small></span>
           <button data-a="sell" data-ore="${t}" data-n="1" ${ore(t) ? '' : 'disabled'}>賣 1</button>
           <button data-a="sell" data-ore="${t}" data-n="all" ${ore(t) ? '' : 'disabled'}>全賣</button></div>`;
       }).join('') + '<button data-a="close">離開</button>';
@@ -99,14 +121,14 @@
         h = `<h3>鍛造坊</h3><p class="fine">${text(R.material?.[count(f.mat)]?.name)} +${count(f.q)} · 下一步${stepName(f.step)}</p>
           <button class="go" data-a="forgeResume">繼續鍛造</button><button data-a="abort" class="danger">放棄並退回碎片</button><button data-a="close">離開</button>`;
       } else {
-        h = '<h3>鍛造坊</h3>' + nextStep(g, false, name);
+        h = '<h3>鍛造坊</h3>' + nextStep(g, false, name) + imprints();
         if (count(me.frag)) h += `<p class="fine">持有 ${count(me.frag)} 枚碎片，優先抵金幣。</p>`;
         h += tiers.map(t => {
           const mt = R.material?.[t];
           if (!count(mt?.ore) || count(mt.gold) !== mt.gold) return '';
           const why = [ore(t) < mt.ore ? `差 ${mt.ore - ore(t)} 顆${name(t)}` : '', budget < mt.gold ? `差 ${mt.gold - budget} 金` : ''].filter(Boolean).join('、');
           const target = t === g?.tier;
-          return `<div class="row${target ? ' target' : ''}"><span class="nm">${text(mt.name)}
+          return `<div class="row${target ? ' target' : ''}"><span class="nm">${stone(t)}${text(mt.name)}
             <small>${name(t)} ${ore(t)}/${mt.ore} ＋ ${mt.gold} 金</small>${why ? `<span class="why">${why}</span>` : ''}</span>
             <button class="${target || !g ? 'go' : ''}" data-a="forgeStart" data-mat="${t}" ${why ? 'disabled' : ''}>鍛造</button></div>`;
         }).join('') + '<button data-a="close">離開</button>';
@@ -131,7 +153,7 @@
         }
         send({a:'sell', ore:+d.ore, n:d.n === 'all' ? 'all' : +(d.suggest || d.n)});
       }
-      else if (d.a === 'forgeStart') send({a:'forgeStart', mat:+d.mat});
+      else if (d.a === 'forgeStart') send({a:'forgeStart', mat:+d.mat, sigil:el.querySelector('[name=sigil]:checked')?.value || 'echo'});
       else send({a:d.a}); });
     let held = null;
     function release(e) {
@@ -154,5 +176,13 @@
     document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
     return release;
   }
-  root.Panel = {html, bind, HOW, goal};
+  // A sale on another screen updates the balance during material selection.
+  function replace(el, markup) {
+    const chosen = el.querySelector('[name=sigil]:checked')?.value;
+    el.innerHTML = markup;
+    if (chosen) for (const input of el.querySelectorAll('[name=sigil]')) {
+      if (input.value === chosen) input.checked = true;
+    }
+  }
+  root.Panel = {html, bind, HOW, goal, sigils, ranks, stone, replace};
 })(typeof self !== 'undefined' ? self : this);

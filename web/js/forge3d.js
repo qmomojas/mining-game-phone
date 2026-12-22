@@ -217,6 +217,11 @@
         } // 怎麼樣都插不進去：還是讓它完成，不卡關
       }
       if (view) view.frame(st, dt, rel, wobble);
+      if (ev?.step === 'cut' && view?.trace) {
+        const { back, edge } = view.trace;
+        const compact = v => +v.toFixed(4);
+        ev.trace = { back:Array.from(back, compact), edge:Array.from(edge, compact) };
+      }
       return ev;
     }
     return {
@@ -749,6 +754,11 @@
       if (!previous || step === 'cut') {
         deviations.fill(0);
         nextPoint = 0;
+        if (step !== 'cut' && st.info.trace) {
+          deviations.set(st.info.trace.back, 0);
+          deviations.set(st.info.trace.edge.slice().reverse(), 56);
+          nextPoint = profile.length;
+        }
       }
       if (!blade || !previous || previous.step === 'cut') rebuild();
       // The game sends full material data in the ledger, not the step event.
@@ -1163,8 +1173,7 @@
       begin,
       frame,
       // The upper arc is traced left-to-right, the inside edge in reverse.
-      // Only a completed local cut has detailed samples. Resumes use the
-      // notch recorded by the server, never a trace from an earlier blank.
+      // A fresh cut or a resumed workpiece uses its own two saved arcs.
       get trace() {
         if (nextPoint < profile.length) return null;
         return { back: deviations.slice(0, 41), edge: deviations.slice(56, 87).reverse() };

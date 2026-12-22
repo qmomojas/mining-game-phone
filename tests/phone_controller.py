@@ -69,7 +69,7 @@ def run(page):
     # The stick and buttons must fit in either orientation. Losing focus sends a stop.
     for w, h in [(320, 480), (568, 320), (390, 844)]:
         page.set_viewport_size(dict(width=w, height=h))
-        for sel in ['#stick', '#home', '#tapDig', '#guideOre', '#zero']:
+        for sel in ['#stick', '#home', '#tapDig', '#guideOre', '#padListen', '#zero']:
             rect = page.locator(sel).bounding_box()
             assert 0 <= rect['x'] <= w - rect['width'] and 0 <= rect['y'] <= h - rect['height'], (w, h, sel, rect)
         rect = page.locator('#stick').bounding_box()
@@ -90,6 +90,8 @@ def run(page):
     page.evaluate("""recv({t:'trail',text:'銅頁鎬 · 再挖 4 顆',action:'找礦',near:true});
         recv({t:'prox',d:1.2}); recv({t:'hit',prog:0.65})""")
     assert page.inner_text('#trailDistance') == '1.2 m'
+    page.tap('#padListen')
+    assert page.evaluate("sent.at(-1).t === 'act' && sent.at(-1).a === 'listen'")
     assert page.inner_text('#flashBig') == '裂開 65%'
     assert page.locator('#power').evaluate("el => el.style.getPropertyValue('--v')") == '65%'
     page.evaluate("recv({t:'hit',ore:1,n:2,total:3})")

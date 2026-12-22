@@ -106,6 +106,12 @@ header { height:42px; font-size:13px; }
 #trail svg { color:var(--jade); flex:none; }
 #trailText { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 #trailDistance { margin-left:auto; color:var(--jade); font-size:14px; white-space:nowrap; }
+#padListen {
+  flex:none; width:auto; margin:-5px 0; padding:0 12px;
+  min-height:40px; font-size:15px; color:var(--gold);
+  border-color:#dfb46c80; background:#483923;
+}
+#pad.trading #padListen { display:none; }
 #pad.near #trail { border-color:#e9c87b88; }
 #pad.near #trail :is(svg,b) { color:var(--gold); }
 #pad.near #stick {

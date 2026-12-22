@@ -1,0 +1,82 @@
+/* In-game field tools and village ledger. */
+#arrival { display:none; }
+.arriving #arrival {
+  position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:18px; padding:24px; text-align:center; color:#e0f0e9; z-index:120;
+  background:linear-gradient(#06172399,#03141be8),#051923 url(../dive/art/cover.webp) center / cover;
+}
+.arriving #arrival img { width:78px; }
+.arriving #arrival strong { color:#ffe4a3; font:700 28px "Noto Serif TC",serif; letter-spacing:.13em; }
+.arriving #arrival a { color:#bce8dc; padding:.6em; }
+.miningActions { display:flex; gap:6px; margin-top:9px; }
+.miningActions button {
+  appearance:none; font:inherit; font-weight:650; padding:.45em .72em; cursor:pointer; touch-action:manipulation;
+  color:#fff3cc; background:#0b2025ca; border:1px solid #efcf8e80; border-radius:4px;
+  min-height:37px; pointer-events:auto; display:flex; align-items:center; justify-content:center; gap:.48em;
+}
+.miningActions svg { width:1.37em; stroke:currentColor; stroke-width:1.85; fill:none; }
+.miningActions kbd { font:700 1em Georgia,serif; color:#ffdb8e; }
+body:not([data-controls=pc]) .miningActions kbd,body[data-controls=pc] .miningActions svg { display:none; }
+.miningActions button:hover { background:#235850; }
+#listen { color:#abffe6; border-color:#85e3d695; }
+#listen kbd { color:inherit; }
+.solo .miningActions button { min-height:40px; flex:1; padding-inline:.22em; }
+body:has(#village[open],#exchange[open]) :is(#soloControls,#hud) { visibility:hidden; }
+#village {
+  color-scheme:dark; box-sizing:border-box; width:min(588px,95vw); padding:clamp(16px,3vw,30px);
+  max-height:94dvh; overflow:auto; overscroll-behavior:contain;
+  background:linear-gradient(164deg,#183936,#0a2025 43%,#0b1b24); color:#fff1cb;
+  border-radius:8px; border:1px solid #d1b377; box-shadow:inset 0 0 0 4px #081619,inset 0 0 0 5px #b8975555,0 22px 80px #04121cd9;
+  font:500 16px/1.45 "Noto Sans TC","PingFang TC",system-ui,sans-serif; letter-spacing:.025em;
+}
+#village::backdrop { background:#011519ad; }
+#village header,#village .bagHead,#village .equipped { display:flex; justify-content:space-between; align-items:center; }
+#village h2 { margin:3px 0; font:800 29px "Noto Serif CJK TC","Songti TC",serif; letter-spacing:.12em; }
+#village small { color:#c2dbd5; font-size:.83em; }
+#village header small { color:#f2ca84; font:600 13px Georgia,serif; letter-spacing:.23em; text-transform:uppercase; }
+#village button { font:inherit; cursor:pointer; color:inherit; touch-action:manipulation; border:1px solid #d5c08866; border-radius:4px; background:#0b2025b3; }
+#village button[data-town=close] { width:42px; height:42px; border-radius:50%; font-size:25px; }
+#village .worksites { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.55em; margin:1em 0 1.4em; }
+#village .worksites button { display:grid; justify-items:center; gap:.25em; padding:.71em .1em .87em; background:linear-gradient(155deg,#34574a,#0d2528); }
+#village button[data-town=market] { background:linear-gradient(155deg,#264853,#132330); }
+#village button[data-town=forge] { background:linear-gradient(155deg,#67412c,#241f1d); }
+#village .worksites strong { font-size:1.15em; letter-spacing:.08em; }
+#village svg { width:2.65em; stroke:#ffda87; stroke-width:1.7; fill:none; stroke-linecap:round; stroke-linejoin:round; }
+#village [data-town=market] svg { stroke:#99fff1; }
+#village [data-town=forge] svg { stroke:#ffb57d; }
+#village #purse { font-size:.91em; color:#ffdb90; }
+#village .deposits { display:grid; gap:.35em; margin:.65em 0 1em; }
+#village .deposits button {
+  display:grid; grid-template-columns:1.34em 1.3fr .72fr 1fr 1fr; gap:.6em; align-items:center; text-align:left;
+  color:var(--ore); padding:.65em .87em; min-height:46px; border-color:#acd8ce26;
+  background:#07151c9c; font-variant-numeric:tabular-nums;
+}
+#village .deposits span { color:#fffbe9; }
+#village .deposits b { color:#a7f9da; font-size:.9em; text-align:right; }
+#village .deposits .mk-stone { width:1.55em; }
+#village button:disabled { cursor:default; }
+#village button:disabled b { color:#9ab1ad; font-weight:500; }
+#village button:enabled:is(:hover,:focus-visible) { border-color:#ffdc7e; filter:brightness(1.2); outline:0; }
+#village .equipped { padding-top:.9em; gap:.85em; justify-content:flex-start; border-top:1px solid #dbb7734a; }
+#village .equipped img { width:2.8em; }
+#village .equipped small { display:block; }
+#village footer { margin-top:1em; color:#b2d8cc; font-size:.85em; }
+@media (max-width:510px) {
+  #village { font-size:14px; }
+  #village .worksites { gap:5px; }
+  #village .deposits button { grid-template-columns:1.25em 1.2fr .65fr 1fr 1.07fr; padding-inline:.5em; gap:.2em; }
+  #village .deposits b { font-size:.83em; }
+  #village .worksites strong { font-size:1.07em; }
+  #village .worksites small { font-size:.76em; }
+}
+@media (max-height:520px) and (orientation:landscape) {
+  .solo .miningActions button { min-height:34px; }
+  .solo #guide { padding-block:3px; }
+  .solo #guide .trailHead svg { display:none; }
+  .solo #guide #objective { font-size:13px; }
+  .solo #trailBar { display:none; }
+}
+@media (max-width:355px) {
+  .solo .miningActions { gap:3px; }
+  .solo .miningActions svg { width:.98em; }
+}

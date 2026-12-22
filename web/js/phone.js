@@ -414,6 +414,11 @@
   let ST = null, gotOrient = false;   // gotOrient：這支手機有沒有陀螺儀姿態
   const act = m => { net && net.send(Object.assign({t:'act'}, m)); Feel.buzz(10); };
   const panel = $('panel'), releaseHold = Panel.bind(panel, act);
+  $('padListen').onclick = () => {
+    if (!hasScreen() || ST?.forge) return;
+    releaseControls();
+    act({a:'listen'});
+  };
   function stickLabels(step) {
     const labels = step === 'edge' ? ['加壓', '放鬆', '往左', '往右'] :
       step === 'cut' ? ['', '', '往左', '往右'] : ['前進', '後退', '左轉', '右轉'];
@@ -441,7 +446,7 @@
       const scroll = changed ? 0 : panel.querySelector('.sheetBody')?.scrollTop || 0;
       const title = (/<h3>(.*?)<\/h3>/.exec(h) || [])[1] || '新礦區';
       panel._h = h;
-      panel.innerHTML = h ? `<div class="sheetHead"><b>${title}</b><button id="sheetGuide" class="go"></button><button data-sheet="1">${panel.classList.contains('min') ? '▲ 打開' : '▼ 收起'}</button></div><div class="sheetBody">${h}</div>` : '';
+      Panel.replace(panel, h ? `<div class="sheetHead"><b>${title}</b><button id="sheetGuide" class="go"></button><button data-sheet="1">${panel.classList.contains('min') ? '▲ 打開' : '▼ 收起'}</button></div><div class="sheetBody">${h}</div>` : '');
       sheetGuide();
       if (h) panel.querySelector('.sheetBody').scrollTop = scroll;
     }

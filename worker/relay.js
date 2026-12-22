@@ -2,7 +2,7 @@
 // Room lifecycle messages (hello, peer, pong) belong exclusively to the server.
 const commands = new Set(['name', 'home', 'weak', 'recenter', 'q', 'g', 'look', 'move', 'turn', 'act', 'blow', 'blowp', 'rec', 'mode']);
 const feedback = new Set(['hit', 'tap', 'prox', 'trail', 'me', 'dust', 'mode']);
-const actions = new Set(['guideOre', 'mineOn', 'mineOff', 'home', 'region', 'close', 'sell', 'forgeStart', 'forgeResume', 'hammer', 'quench', 'abort', 'pause', 'holdOn', 'holdOff']);
+const actions = new Set(['guideOre', 'mineOn', 'mineOff', 'listen', 'market', 'home', 'region', 'close', 'sell', 'forgeStart', 'forgeResume', 'hammer', 'quench', 'abort', 'pause', 'holdOn', 'holdOff']);
 
 // Native clients can omit Origin. Browser upgrades must be same-origin.
 export function allowOrigin(origin, httpOrigin) {

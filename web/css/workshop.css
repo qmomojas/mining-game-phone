@@ -74,3 +74,23 @@ button[data-suggest] b { white-space:nowrap; }
   #pad.timing .sheetBody button[data-a=quench] { grid-row:auto; }
   #pad.timing .sheetBody button[data-a=hammer] { min-height:48px; font-size:19px; padding:.25em; }
 }
+
+/* 在同一個面板裡挑鎬印。只顯示被選中的能力，讓小螢幕也能看到配方。 */
+.nm .mk-stone { width:1.32em; height:1.32em; margin-right:.3em; vertical-align:-.26em; }
+.imprints {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;
+  min-width:0; margin:0; border:1px solid #cfac6559; border-radius:9px; padding:7px;
+}
+.imprints legend { font-size:.92em; color:var(--gold); padding:0 .5em; }
+.imprints label { display:contents; --metal:#93f0dd; }
+.imprints label:nth-of-type(2) { --metal:#ffba81; }
+.imprints label:nth-of-type(3) { --metal:#d5b6ff; }
+.imprints label input { position:absolute; opacity:0; width:1px; height:1px; }
+.imprints label span {
+  display:grid; place-items:center; min-height:40px; border-radius:6px;
+  border:1px solid #9dc7b644; color:var(--metal); cursor:pointer; font-weight:750;
+}
+.imprints input:checked + span { border-color:var(--metal); color:#142b2a; background:var(--metal); }
+.imprints input:focus-visible + span { outline:2px solid white; outline-offset:1px; }
+.imprints small { grid-column:1/-1; grid-row:2; display:none; color:#cfe2da; font-size:.88em; }
+.imprints input:checked ~ small { display:block; }

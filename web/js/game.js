@@ -13,6 +13,7 @@
   let renderer;
   try { renderer = new T.WebGLRenderer({canvas:$('c'), antialias:false, powerPreference:'high-performance'}); }
   catch (e) {   // 沒有 3D 加速（WebGL）就玩不了：講清楚，不要留一個空白畫面
+    document.documentElement.classList.remove('arriving');
     document.querySelector('#pair .card').innerHTML = '<div class="brand">脈衝鎬</div><p style="color:#e8f6ff;font-size:16px;line-height:1.7">這台電腦的瀏覽器沒有開啟 3D 加速（WebGL），遊戲畫面跑不起來。<br>請改用最新版的 Chrome、Edge 或 Safari，並在瀏覽器設定裡打開「使用硬體加速」。</p>';
     return;
   }
@@ -318,11 +319,12 @@
     // 力道 s（0.08–1）：手機那邊用揮的角速度算，慢劈 ≈0.2、用力劈 ≈1
     const s = Math.max(0.08, Math.min(1, sw.s == null ? 0.7 : +sw.s));
     const q2 = v => Math.round(v * 100) / 100, ry = sw.dir === 'side' ? 0.9 : 0.7;
+    const resonance = sw.chain || 0;
     // 打在礦上（閃光）：裂痕累積到 100% 礦才碎開。快劈一下就碎，慢劈要好幾下；越稀有越硬（2026-12-19 使用者：快慢要有不同敲擊進度）
     let prog = null, broke = false;
     const PS = stats(), tooHard = snapB && PS.tier < (PS.need || [0, 0, 0, 2, 3])[snapB.t];
     if (tooHard) snapB = null, hardOre = true;   // 鎬不夠好：這種礦挖不動，當成一般岩壁
-    if (snapB) { const k = blobKey(snapB), tough = ORE_TOUGH[snapB.t] + PS.sharp * Math.max(0, 1.3 - ORE_TOUGH[snapB.t]), dmg = (0.25 + 0.75 * s * s) * tough * PS.power;
+    if (snapB) { const k = blobKey(snapB), tough = ORE_TOUGH[snapB.t] + PS.sharp * Math.max(0, 1.3 - ORE_TOUGH[snapB.t]), dmg = (0.25 + 0.75 * s * s) * tough * PS.power * (resonance ? 1.6 : 1);
       prog = Math.min(1, (oreHP.get(k) || 0) + dmg); broke = prog >= 0.999;
       if (broke) oreHP.delete(k); else oreHP.set(k, prog);
       crack(k, hit.p, dir, prog, snapB.t, broke); }
@@ -340,6 +342,13 @@
       if (L > 0.01) { to.normalize(); for (let d = 0.9; d < depth + 0.45 && pts.length < 3; d += 0.9) pts.push(hit.p.clone().addScaledVector(to, Math.min(d, depth))); }
       pwB = 1.4 + W.ORE[snapB.t].hard * 0.6; }
     // 先取到小數第二位再挖：跟伺服器存下來、別人重播的數字一模一樣，大家的礦坑才不會有誤差
+    // A successful beat widens the real excavation, never an invented award.
+    // Keep every record within the replay limits, including the rainbow vein.
+    if (resonance && !hardOre && (broke || !snapB)) {
+      const extra = (resonance === 3 ? .58 : .1 * resonance) + (ME?.pick.sigil === 'rift' ? .28 : 0);
+      R = Math.min(2.1, R + extra);
+      pw = Math.min(8 / pwB, pw * (resonance === 3 ? 1.35 : 1.05));
+    }
     const pwF = q2(pw * pwB), r = {solid:0, hard:0, mined:[0, 0, 0, 0, 0]};
     // 地面不能往下挖：挖的中心最低在腳上 0.3 m，世界那邊只挖中心以下 0.3 m 以內 → 最低挖到跟腳一樣平，不會把自己挖進坑裡出不來。
     // 打在比腰高的岩壁上時，同一個位置再補挖一團貼地的，隧道地面才會跟腳一樣平、走得進去。
@@ -443,7 +452,15 @@
   } catch (e) {} }
 
   // ---- HUD ----
-  function renderBag() { $('bag').innerHTML = [1, 2, 3, 4].map(t => `<span><i style="color:#${ORE[t].hex.toString(16).padStart(6, '0')};background:currentColor"></i>${ORE[t].name}<b>${bag[t]}</b></span>`).join(''); }
+  function renderBag() {
+    const list = $('bag');
+    if (!list.children.length) list.innerHTML = [1, 2, 3, 4].map(t =>
+      `<span>${Panel.stone(t)}${ORE[t].name}<b></b></span>`).join('');
+    for (let t = 1; t <= 4; t++) {
+      const n = list.children[t - 1].lastElementChild;
+      if (n.textContent !== String(bag[t])) n.textContent = bag[t];
+    }
+  }
   renderBag();
   let toastT = null;
   function toast(txt, hex) { const el = $('toast'); el.textContent = txt; el.style.color = '#' + (hex || 0xe8f6ff).toString(16).padStart(6, '0'); el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 1400); }
@@ -522,6 +539,11 @@
   }
   const lookBase = {yaw:P.yaw, pitch:P.pitch}; let recBuf = [];
   function onMsg(m) {
+    if (overlayOpen() && ['act','move','g','q','turn','look','home','recenter'].includes(m.t)) {
+      // mineOn is a repeated keepalive. Only one-shot inputs can count as a beat.
+      if (Resonance.active && (m.t==='g' || (m.t==='act' && m.a==='listen'))) Resonance.tap();
+      return;
+    }
     // 新版搖桿會續送按住狀態。即使 TCP 尚未回報中斷也要停止移動。
     if (m.t === 'move' && (m.x || m.y || m.f)) cancelTrip();
     if (m.t === 'move') moveExpiry = m.held ? performance.now() + 1250 : 0;
@@ -568,7 +590,8 @@
   function saveRec(rows) { const blob = new Blob([JSON.stringify({cols:['ms', 'ax', 'ay', 'az', 'beta', 'gamma', 'alpha'], rows})], {type:'application/json'}); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `motion-${Date.now()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); toast(`收到手機感測紀錄 ${rows.length} 筆，已下載`, 0x8ab4ff); }
 
   // ---- 鍵盤滑鼠 ----
-  const menuOpen = () => !$('pair').classList.contains('hidden');
+  const overlayOpen = () => Village.active || Exchange.active || Resonance.active;
+  const menuOpen = () => !$('pair').classList.contains('hidden') || overlayOpen();
   let guideMin, dragging = false;
   function resetKeys() {
     holdMine(false); cancelTrip();
@@ -610,10 +633,15 @@
   $('lead').onclick = () => guideOre();
   $('kb').onclick = () => { showPair(false); capturePointer(); };
   $('c').addEventListener('click', capturePointer);
-  addEventListener('blur', resetKeys);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { resetKeys(); stopMotion(); } });
+  addEventListener('blur', () => { resetKeys(); Resonance.cancel(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { resetKeys(); stopMotion(); Resonance.cancel(); } });
   addEventListener('keydown', e => {
-    if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+    if (e.altKey || e.ctrlKey || e.metaKey || e.repeat || overlayOpen()) return;
+    if (!fui.step && !menuOpen() && (e.code === 'KeyM' || e.code === 'KeyQ')) {
+      e.preventDefault();
+      if (e.code === 'KeyM') openVillage(); else listen();
+      return;
+    }
     if (e.code === 'KeyR' && W && !WI.online) { location.reload(); return; }
     if (e.code === 'KeyP') { showPair(!menuOpen()); return; }
     if (menuOpen()) {
@@ -656,7 +684,7 @@
     if (Math.abs(d - proxSent.d) >= 0.2 || now - proxSent.t > 2000) { proxSent = {d, t:now}; net.send({t:'prox', d}); }
   }
   // 帶路只輸出行走與瞄準，沿用玩家的碰撞、爬階和揮鎬距離。
-  let trip = null, focus = null, departurePending = false, held = false, padMineUntil = 0;
+  let trip = null, focus = null, survey = false, departurePending = false, held = false, padMineUntil = 0;
   let goal = null, target = null, trailStatus = '', stalled = 0;
   const visited = new Set();
   let routeMessage = '', routeUntil = 0;
@@ -668,8 +696,54 @@
       lookBase.yaw = P.yaw;
       trip = null;
     }
-    focus = null; departurePending = false;
+    focus = null; survey = false; departurePending = false;
   }
+  function prepareOverlay() {
+    resetKeys(); stopMotion();
+    padEpoch++; vr.prevQ=null; swing=null;
+    if (document.pointerLockElement) document.exitPointerLock();
+    if (panelOpen && station.kind) act({a:'close'});
+  }
+  function openMarket() {
+    if (!WI.conn || !ME || !RULES || fui.step || menuOpen()) return;
+    prepareOverlay();
+    Exchange.open({me:ME,rules:RULES,send:m=>worldNet.send(m),onClose:resetKeys});
+  }
+  function openVillage() {
+    if (fui.step || menuOpen()) return;
+    if (!WI.conn || !RULES || !ME) { toast('連上世界後才能進入礦村',0xffd678); return; }
+    prepareOverlay();
+    Village.open(WORLD_ID, ME, RULES, (kind,tier) => {
+      if (kind==='market') openMarket();
+      else guideOre(kind,tier);
+    });
+  }
+  function listen() {
+    if (!W || menuOpen() || fui.step || document.hidden) return;
+    if (trip) { toast('抵達岩壁後按「聽脈」跟拍',0xffdb86); return; }
+    const eye=cam.getWorldPosition(new T.Vector3()), dir=aimDir();
+    const face=W.raycast(eye,dir,4.4);
+    if (!snapGlint(eye,dir) && (!face || face.p.y < P.pos.y + .15)) {
+      toast('先靠近岩壁，或按「找礦」跟隨礦燈',0xffdb86); return;
+    }
+    const vein = focus, selected = survey;
+    prepareOverlay();
+    focus = vein; survey = selected;
+    Resonance.start({
+      sigil:ME?.pick.sigil, q:ME?.pick.q || 0, audio:ac,
+      onHit({good,chain}) {
+        // Impact on the judged beat. Animate only the follow-through.
+        swing={t:clock-.22,kind:'swing',dir:'down',dur:.48,done:true};
+        strike({kind:'swing',dir:'down',s:good?1:.34,guided:true,chain:good?chain:0});
+      },
+      onEnd({best,hits}) {
+        vr.prevQ=null; padEpoch++;
+        if (hits) promptFor(best===3?'三拍共鳴　震裂岩層':'聽脈命中 '+hits+'／3',2);
+      }
+    });
+  }
+  $('listen').onclick=listen;
+  $('town').onclick=openVillage;
   function holdMine(down, fromPhone = false) {
     if (!down) { held = false; padMineUntil = 0; return; }
     if (fui.step || menuOpen() || !W || document.hidden) return;
@@ -685,14 +759,14 @@
   function goalStation() {
     return ME?.forge || goal?.ready ? 'forge' : goal?.canSell ? 'sell' : null;
   }
-  function guideOre() {
+  function guideOre(destination, tier) {
     if (!W || fui.step || menuOpen()) return;
     if (trip) { cancelTrip(); holdMine(false); promptFor('已停止帶路'); return; }
     guideMin = false;
     stopMotion();
     resetKeys();
     routeUntil = 0;
-    const kind = goalStation();
+    const kind = destination === 'ore' ? null : destination || goalStation();
     if (kind && station.kind === kind) {
       panelOpen = true;
       if (document.pointerLockElement) document.exitPointerLock();
@@ -710,23 +784,28 @@
       trip = {kind};
     } else {
       const origin = P.pos.clone(); origin.y += EYE;
-      const options = Trail.scan(W, origin, P.pos.y, stats(), goal?.tier, true);
-      const matches = options.filter(f => !goal || f.b.t === goal.tier);
+      const wanted = tier || goal?.tier;
+      const options = Trail.scan(W, origin, P.pos.y, stats(), wanted, true);
+      if (tier && !options.some(f => f.b.t === tier)) {
+        toast('附近找不到'+ORE[tier].name+'，往更深的坑道再試',0xffd678);
+        return;
+      }
+      const matches = options.filter(f => !wanted || f.b.t === wanted);
       const choices = matches.length ? matches : options;
       const next = choices.find(f => !visited.has(f.b)) || choices[0];
       if (!next) { promptFor('這一帶已挖完，往更深的坑道探索', 3); return; }
       if (visited.has(next.b) || visited.size >= 16) visited.clear();
       visited.add(next.b);
-      focus = next.b; trip = {kind:'ore'};
+      focus = next.b; survey = !!tier; trip = {kind:'ore'};
       glintT = 0;
     }
     stalled = 0;
     sfx('ore', .3);
   }
   function arrive() {
-    const vein = focus;
+    const vein = focus, selected = survey;
     cancelTrip();
-    focus = vein;
+    focus = vein; survey = selected;
     if (station.kind && !focus) {
       panelOpen = true;
       if (document.pointerLockElement) document.exitPointerLock();
@@ -822,13 +901,15 @@
     const key = mode === 'pc' ? 'F　' : '';
     let hint;
     if (stop) hint = focus ? '沿著礦燈前進　' + Math.ceil(target?.d || 0) + ' m' : '前往' + (trip.kind === 'sell' ? '收購站' : '鍛造坊');
-    else if (stationGoal) hint = key + action + (goal?.canSell ? '　礦石夠了' : '');
     else if (clock < routeUntil) hint = routeMessage;
+    else if (survey && near) hint = ORE[focus.t].name + (held ? '　連挖中' : '　可連挖或聽脈');
+    else if (stationGoal) hint = key + action + (goal?.canSell ? '　礦石夠了' : '');
     else if (near && held) hint = '連挖中　放開停止';
     else if (near) hint = mode === 'gyro' ? (vr.reach?.glint ? '輕揮手機　或按住揮鎬' : '按住揮鎬　或靠近再輕揮') :
-      mode === 'pc' ? '按住左鍵　連續採礦' : mode === 'touch' ? '按住採礦' : '按住揮鎬';
+      mode === 'pc' ? '左鍵連挖　或按 Q 聽脈' : mode === 'touch' ? '按住連挖　或試試聽脈' : '按住揮鎬　或試試聽脈';
     else hint = key + '找礦　自動走到岩壁前';
-    const state = Trail.task(goal, ME);
+    const state = survey ? {kind:'ore', title:'自由探勘 · '+ORE[focus.t].name,
+      detail:'背包 '+bag[focus.t]+' 顆　市價 '+RULES.price[focus.t]+' 金／顆',progress:1} : Trail.task(goal, ME);
     if (trailStatus !== state.kind) { trailStatus = state.kind; glintT = 0; }
     Trail.draw(state, action, hint, near, stop, m => {
       if (padOn) net.send(m);
@@ -919,7 +1000,16 @@
       worldNet.send({t:'hello', pid:PID, name:local.getItem('name') || ''});
       if (m.next) showRegion(m.next);
     }
-    else if (m.t === 'me') { RULES = m.rules || RULES; setMe(m.me); recent = m.recent || []; syncWorld(); }
+    else if (m.t === 'me') {
+      RULES = m.rules || RULES;
+      setMe(m.me);
+      if (m.rules) { recent = m.recent || []; syncWorld(); }
+      if (m.msg) news(m.msg);
+    }
+    else if (m.t === 'market' || m.t === 'marketChanged') {
+      if (m.me) setMe(m.me);
+      Exchange.receive(m);
+    }
     else if (m.t === 'sold') {
       const funding = goal?.canSell;
       setMe(m.me);
@@ -956,6 +1046,10 @@
   }, st => {
     if (st === 'open') return;
     WI.players = 0; WI.conn = false;
+    if (Exchange.active || Village.active) {
+      Exchange.close(); Village.close();
+      toast('與礦村失去連線，恢復後請核對帳本',0xffb347);
+    }
     ready = false; recent = null; pending.length = 0; digs?.pause();
     if (!W) {
       firstFailure = true;
@@ -1021,15 +1115,18 @@
   const stats = () => (ME && ME.stats) || DEF_STATS;
   function setMe(me) {
     if (!me) return;
-    // 美術接口：鎬換等級時，有 Grotto.setPick(group, {tier, q}) 就換外觀，換完重算 VR 碰撞用的鎬尖
-    if (Grotto.setPick && (!ME || ME.pick.tier !== me.pick.tier || ME.pick.q !== me.pick.q)) { Grotto.setPick(body, {tier:me.pick.tier, q:me.pick.q || 0}); findTip(); }
+    // A recrafted pick may keep its tier and quality but have a new cut and imprint.
+    const changed = !ME || ME.forged !== me.forged || ME.pick.tier !== me.pick.tier || ME.pick.q !== me.pick.q;
     ME = me;
+    if (changed && Grotto.setPick) { Grotto.setPick(body, me.pick); findTip(); }
+    Exchange.update(me);
+    Village.update(me,RULES);
     goal = Panel.goal(me, RULES);
-    if (focus && goalStation()) {
+    if (focus && !survey && goalStation()) {
       cancelTrip(); holdMine(false);
     }
     for (let t = 1; t <= 4; t++) bag[t] = me.ore[t]; renderBag();
-    setTimeout(renderPCPanel); $('gold').textContent = me.gold; $('frag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pickName').textContent = `${me.pick.name}・力量 ${me.stats.power.toFixed(2)}`;
+    setTimeout(renderPCPanel); $('gold').textContent = me.gold; $('frag').textContent = me.frag ? `碎片 ${me.frag}` : ''; $('pickName').textContent = `${me.pick.name}${me.pick.sigil?' · '+Panel.sigils[me.pick.sigil][0]:''}・力量 ${me.stats.power.toFixed(2)}`;
     tellPhone();
   }
   function tellPhone() { net && padOn && net.send({t:'me', me:ME && {...ME, pid:undefined}, rules:RULES, station:WI.conn && (panelOpen || fui.step) ? station.kind : null, forge:fui.step, region:REGION}); }   // 面板關掉（離開／Esc）時手機也收起來
@@ -1072,7 +1169,12 @@
     const el = $('pcPanel'); if (!el) return;
     const m = {me:ME, rules:RULES, station:station.kind, forge:fui.step, region:null};
     const h = WI.conn && station.kind && (panelOpen || fui.step) ? Panel.html(m, document.body.dataset.controls || 'pc') : '';
-    if (h !== el._h) { releasePanelHold(); el._h = h; el.innerHTML = h; } el.classList.toggle('hidden', !h);
+    if (h !== el._h) {
+      releasePanelHold();
+      el._h = h;
+      Panel.replace(el, h);
+    }
+    el.classList.toggle('hidden', !h);
   }
   const releasePanelHold = Panel.bind($('pcPanel'), m => act(m));
   $('forgeX').onclick = () => act({a:'pause'});
@@ -1091,6 +1193,8 @@
   function act(m) {
     // 不用連線也能做的：關面板、暫停鍛造、錘一下、按住淬火
     if (m.a === 'guideOre') { guideOre(); return; }
+    if (m.a === 'listen') { listen(); return; }
+    if (m.a === 'market' && station.kind==='sell') { openMarket(); return; }
     if (m.a === 'mineOn' || m.a === 'mineOff') { holdMine(m.a === 'mineOn', true); return; }
     if (m.a === 'close') { panelOpen = false; renderPCPanel(); tellPhone(); return; }
     if (m.a === 'pause') { if (fui.step) { closeForge(); toast('鍛造暫停：回到鍛造坊按「繼續鍛造」', 0xffb347); } return; }
@@ -1100,7 +1204,7 @@
     if (m.a === 'sell' && station.kind === 'sell') worldNet.send({t:'sell', ore:m.ore, n:m.n});
     else if (station.kind !== 'forge') toast('要站在鍛造坊旁邊', 0xffb347);
     else if (forgeRequest) toast('等候鍛造結果…', 0xffd678);
-    else if (m.a === 'forgeStart' && !fui.step && !ME?.forge) requestForge('start', {mat:m.mat});
+    else if (m.a === 'forgeStart' && !fui.step && !ME?.forge) requestForge('start', {mat:m.mat, sigil:m.sigil});
     else if (m.a === 'forgeResume' && !fui.step && ME?.forge) openForge(ME.forge.step);
     else if (m.a === 'quench' && fui.step === 'hammer' && !fui.state.boom && ME?.forge) openForge('quench');
     else if (m.a === 'abort' && ME?.forge) requestForge('abort');
@@ -1120,7 +1224,7 @@
     clearTimeout(boomTimer);
     resetKeys(); stopMotion(); swing = null; padEpoch++;
     document.body.classList.add('forging');
-    fui.begin(step, {pace:'quick', ...(step === 'hammer' && f ? {q:f.q, fail:f.fail, cost:f.cost} : {})});
+    fui.begin(step, {pace:'quick', trace:f?.trace, ...(step === 'hammer' && f ? {q:f.q, fail:f.fail, cost:f.cost} : {})});
     fq0.copy(aim.tq);
     ctl.steer = ctl.press = 0;
     $('forgeX').classList.add('on');
@@ -1158,7 +1262,7 @@
     fui.input({rel:forgeRel(dt)});
     { const st = fui.state; if (st && st.step === 'cut' && !st.done) grindSound(0.8, 0.6 + Math.abs(st.dev || 0) * 6); else if (st && st.step === 'edge' && !st.done) grindSound(st.press || 0, 0.4 + (st.heat || 0)); else if (st && st.step === 'quench' && st.still > 0) grindSound(0.5, 1.6); else grindSound(0); }
     const ev = fui.frame(dt); if (!ev) return;
-    if (ev.step === 'cut') requestForge('cut', {acc:ev.acc, notch:ev.notch});
+    if (ev.step === 'cut') requestForge('cut', {acc:ev.acc, notch:ev.notch, trace:ev.trace});
     else if (ev.step === 'edge') requestForge('edge', {acc:ev.acc, cracks:ev.cracks});
     else if (ev.step === 'quench') requestForge('quench');
   }
@@ -1198,7 +1302,7 @@
       const power = m.stats.power.toFixed(2);
       const delta = former ? Math.round((m.stats.power/former - 1)*100) : 0;
       toast(`已裝備${m.pick.name}　力量 ${power}${delta > 0 ? '（＋' + delta + '%）' : ''}`, 0xffe7a8);
-      bigText('獲得 ' + m.pick.name);
+      bigText((Panel.sigils[m.pick.sigil]?.[0] || '獲得') + ' · ' + m.pick.name);
     }
     else if (m.a === 'abort') { closeForge(); toast(`放棄鍛造，退回碎片 ${m.frag}`, 0xffb347); }
     tellPhone();
@@ -1284,7 +1388,7 @@
 
   // ---- 主迴圈 ----
   const cross = $('cross'), depth = $('depth');
-  let clock = 0, last = performance.now(), fixedT = null;
+  let clock = 0, last = performance.now(), fixedT = null, lastPaint = 0;
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now; clock += dt;
     if (!W) { renderer.render(scene, cam); if (fixedT === null) requestAnimationFrame(frame); return; }
@@ -1294,8 +1398,8 @@
     if (lookTarget) { const k = 1 - Math.pow(0.0005, dt); let dy = lookTarget.yaw - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy * k; P.pitch += (lookTarget.pitch - P.pitch) * k; }
     // 頓幀：命中瞬間世界幾乎停住一下（鏡頭照樣震），打到硬東西的「卡」感
     const sdt = hitStop > 0 ? dt * 0.06 : dt; hitStop = Math.max(0, hitStop - dt);
-    P.lock = !!fui.step;
-    if (fui.step) { P.move = P.turn = 0; }
+    P.lock = !!fui.step || overlayOpen();
+    if (P.lock) { P.move = P.turn = 0; }
     else {
       stepTrip(dt);
       if (!trip) { stepAim(dt); repeatMine(); }
@@ -1335,8 +1439,16 @@
     stepGuide(dt);
     const label = `深度 ${Math.max(0, -P.pos.y).toFixed(0)} m・離大廳 ${Math.hypot(P.pos.x, P.pos.z).toFixed(0)} m`;
     if (depth.textContent !== label) depth.textContent = label;
-    renderer.info.reset();
-    renderer.render(scene, cam);
+    // Keep simulation and sockets live, but save GPU time behind the ledger.
+    if (measuring || fixedT !== null || !(Village.active || Exchange.active) || now - lastPaint >= 160) {
+      lastPaint = now;
+      renderer.info.reset();
+      renderer.render(scene, cam);
+      if (arriving) {
+        document.documentElement.classList.remove('arriving');
+        arriving = false;
+      }
+    }
     if (fixedT === null) requestAnimationFrame(frame);
   }
   // Count the whole scene once per frame.
@@ -1366,7 +1478,9 @@
       p95ms:+intervals[Math.ceil(frames*.95)-1].toFixed(1), worstMs:+intervals[frames-1].toFixed(1),
       peakTriangles, peakCalls, triangles:Math.round(triangles/frames), calls:Math.round(calls/frames)};
   }
+  let arriving = new URLSearchParams(location.search).get('enter')==='world';
+  if (arriving) showPair(false);
   requestAnimationFrame(frame);
-  // 測試用
+
   window.__game = {get focused() {return !!focus;}, get mining() {return held;}, get guiding() { return trip?.kind || null; }, get goal() { return goal; }, testHit:() => net.send({t:'hit', ore:0, s:0.8}), get reach() { return vr.reach ? {glint:vr.reach.glint, d:+vr.reach.p.distanceTo(cam.position).toFixed(2), p:vr.reach.p.toArray(), deg:vr.reach.deg} : null; }, tipAt:(q) => tipWorld(new T.Quaternion(...q)).toArray(), get me() { return ME; }, get pending() { return digs?.length || 0; }, devGive:(ore, gold) => worldNet.send({t:'dev-give', ore, gold}), devDust:t => worldNet.send({t:'dev-dust', ore:t}), get fuiPhase() { return fui.state && fui.state.step === 'hammer' && !fui.state.wait ? fui.state.phase : null; }, get station() { return station.kind; }, get forgeStep() { return fui.step; }, get others() { return others.size; }, act:m => act(m), get hot() { return $('cross').classList.contains('hot'); }, P, aim, startDust:t => startDust(t), glints, get nearest() { return nearest; }, forge, benchmark, get stats() { return {...renderer.info.render}; }, get W() { return W; }, WI, bag, swing:(k = 'swing', d = 'down', s = 0.8) => startSwing(k, d, s), msg:onMsg, get padOn() { return padOn; }, code, render:() => { fixedT = 1; frame(last + 16); }};
 })();

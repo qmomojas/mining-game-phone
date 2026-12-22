@@ -34,7 +34,7 @@ export const validPid = s => typeof s === 'string' && /^[a-z0-9]{10,32}$/.test(s
 
 // 給客戶端看的玩家資料（不含鍛造的內部亂數狀態）
 export function view(p) {
-  const f = p.forge && {mat:p.forge.mat, step:p.forge.step, cut:p.forge.cut, edge:p.forge.edge, q:p.forge.q, attrs:p.forge.attrs, spent:p.forge.spent, cost:hammerCost(p.forge), fail:failChance(p.forge, 0.6)};
+  const f = p.forge && {mat:p.forge.mat, sigil:p.forge.sigil, trace:p.forge.trace, step:p.forge.step, cut:p.forge.cut, edge:p.forge.edge, q:p.forge.q, attrs:p.forge.attrs, spent:p.forge.spent, cost:hammerCost(p.forge), fail:failChance(p.forge, 0.6)};
   return {pid:p.pid, name:p.name, gold:p.gold, frag:p.frag, ore:p.ore, pick:p.pick, forge:f, sold:p.sold, forged:p.forged, exploded:p.exploded, dust:p.dust && p.dust.exp >= Date.now() ? {id:p.dust.id, t:p.dust.t} : null, stats:pickStats(p.pick)};
 }
 
@@ -43,7 +43,8 @@ export function pickStats(pick) {
   const a = pick.attrs || {}, m = MATERIAL[pick.tier] || MATERIAL[0];
   const craft = 0.85 + 0.3 * ((pick.cut ?? 0.7) + (pick.edge ?? 0.7)) / 2;   // 切割、開刃做得好，基礎更強
   return {tier:pick.tier, power:+(m.power * craft * (1 + 0.04 * (pick.q || 0)) * (1 + 0.06 * (a.power || 0))).toFixed(3),
-    sharp:(a.sharp || 0) * 0.08, luck:(a.luck || 0) * 0.07, wide:(a.wide || 0) * 0.06, need:NEED_TIER};
+    sharp:(a.sharp || 0) * 0.08, luck:(a.luck || 0) * 0.07 + (pick.sigil === 'star' ? .20 : 0),
+    wide:(a.wide || 0) * 0.06, need:NEED_TIER};
 }
 
 // ---- 挖到礦：用挖掉的礦格子數記帳（兩格一顆，挖到一點就算一顆），幸運會多掉；稀有礦會蓋岩灰 ----
@@ -83,7 +84,8 @@ export function failChance(f, prec) {
 }
 export function hammerCost(f) { const m = MATERIAL[f.mat]; return {gold:Math.round(m.gold * 0.15 * (1 + f.q * 0.5)), ore:1}; }
 
-export function forgeStart(p, mat) {
+export function forgeStart(p, mat, sigil = 'echo') {
+  if (!['echo','rift','star'].includes(sigil)) return {err:'請選擇有效的鎬印'};
   if (!Number.isInteger(mat) || mat < 1 || mat >= MATERIAL.length) return {err:'選一種礦當鋼胚'};
   const m = MATERIAL[mat];
   if (p.forge) return {err:'已經在鍛造了'};
@@ -91,13 +93,21 @@ export function forgeStart(p, mat) {
   const useFrag = Math.min(p.frag, m.gold);          // 碎片可以抵金幣
   if (p.gold + useFrag < m.gold) return {err:`要 ${m.gold} 金幣`};
   p.ore[mat] -= m.ore; p.frag -= useFrag; p.gold -= m.gold - useFrag;
-  p.forge = {mat, step:'cut', cut:null, edge:null, cracks:0, q:0, attrs:{}, spent:m.gold + m.ore * PRICE[mat], t0:Date.now()};
+  p.forge = {mat, sigil, step:'cut', cut:null, edge:null, cracks:0, q:0, attrs:{}, spent:m.gold + m.ore * PRICE[mat], t0:Date.now()};
   return {ok:true, frag:useFrag};
 }
 const validScore = v => Number.isFinite(v) && v >= 0 && v <= 1;
-export function forgeCut(p, acc, notch) {
+// Cosmetic contour only. Bounded samples cannot change a price, score or roll.
+function contour(trace) {
+  const arc = (a,n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
+  if (!arc(trace?.back,41) || !arc(trace?.edge,31)) return null;
+  const clip = d => +Math.min(.054,Math.max(-.068,d)).toFixed(4);
+  return {back:trace.back.map(clip), edge:trace.edge.map(clip)};
+}
+export function forgeCut(p, acc, notch, trace) {
   const f = p.forge; if (!f || f.step !== 'cut') return {err:'現在不是切割'};
   if (!validScore(acc) || (notch !== undefined && typeof notch !== 'boolean')) return {err:'切割資料有誤'};
+  f.trace = contour(trace);
   f.cut = +(acc * (notch ? 0.85 : 1)).toFixed(3); f.notch = !!notch; f.step = 'edge'; return {ok:true, cut:f.cut};
 }
 export function forgeEdge(p, acc, cracks) {
@@ -124,7 +134,8 @@ export function forgeHammer(p, prec, rnd) {
 // 淬火：鎖定，換上新鎬（舊鎬回收，不退錢）
 export function forgeQuench(p) {
   const f = p.forge; if (!f || f.step !== 'hammer') return {err:'先切割、開刃'};
-  p.pick = {tier:f.mat, name:MATERIAL[f.mat].name + (f.q ? ` +${f.q}` : ''), q:f.q, base:MATERIAL[f.mat].power, attrs:f.attrs, cut:f.cut, edge:f.edge, notch:!!f.notch};
+  p.pick = {tier:f.mat, name:MATERIAL[f.mat].name + (f.q ? ` +${f.q}` : ''), q:f.q, base:MATERIAL[f.mat].power, attrs:f.attrs, cut:f.cut, edge:f.edge, notch:!!f.notch,
+    sigil:f.sigil || 'echo', trace:f.trace || null};
   p.forge = null; p.forged++;
   return {ok:true, pick:p.pick, stats:pickStats(p.pick)};
 }
@@ -137,8 +148,8 @@ export function handle(p, m, rnd) {
     case 'blow': { const t = blow(p, m.id, m.ok); return {reply:{t:'blown', ore:t || 0, ok:!!t, me:view(p)}}; }
     case 'forge': {
       let r;
-      if (m.a === 'start') r = forgeStart(p, m.mat);
-      else if (m.a === 'cut') r = forgeCut(p, m.acc, m.notch);
+      if (m.a === 'start') r = forgeStart(p, m.mat, m.sigil);
+      else if (m.a === 'cut') r = forgeCut(p, m.acc, m.notch, m.trace);
       else if (m.a === 'edge') r = forgeEdge(p, m.acc, m.cracks);
       else if (m.a === 'hammer') r = forgeHammer(p, m.prec, rnd);
       else if (m.a === 'quench') r = forgeQuench(p);

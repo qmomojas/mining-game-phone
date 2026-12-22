@@ -4,16 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b2025">
-<link rel="icon" href="data:,">
-<title>脈衝鎬・深層礦脈</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ecad5b' d='M4 27 18 10l4 3L8 30Z'/%3E%3Cpath fill='%2374dcc3' d='M3 4Q28 2 30 26 22 10 3 4'/%3E%3C/svg%3E">
+<script src="js/arrival.js"></script>
+<title>星墜礦坑・開放世界</title>
 <link rel="stylesheet" href="css/screen.css">
 <link rel="stylesheet" href="css/pairing.css">
 <link rel="stylesheet" href="css/workshop.css">
 <link rel="stylesheet" href="css/trail.css">
 <link rel="stylesheet" href="css/solo-touch.css">
+<link rel="stylesheet" href="css/village.css">
+<link rel="stylesheet" href="css/exchange.css">
+<link rel="stylesheet" href="css/resonance.css">
 <script src="vendor/qrcode.min.js"></script>
 </head>
 <body>
+<div id="arrival" role="status"><img src="dive/art/pick.webp" alt="">
+  <strong>正在進入礦村</strong><span>抵達後按「找礦」，跟著金光走到岩壁前。</span>
+  <a href="/">回首頁</a>
+</div>
 <canvas id="c"></canvas>
 <canvas id="forgeCv"></canvas>
 <button id="forgeX" title="Esc">✕ 暫停離開（Esc）</button>
@@ -29,6 +37,10 @@
     <div id="trailBar"><i></i></div>
     <span id="progressText"></span>
     <button id="lead" type="button"><kbd>F</kbd> <span>找礦</span></button>
+    <div class="miningActions">
+      <button type="button" id="listen" aria-keyshortcuts="Q"><kbd>Q</kbd><svg viewBox="0 0 24 24"><path d="M2 12h4l2-6 4 14 4-17 2 9h4"/></svg>聽脈</button>
+      <button type="button" id="town" aria-keyshortcuts="M"><kbd>M</kbd><svg viewBox="0 0 24 24"><path d="M2 11 12 3l10 8M5 10v11h5v-7h4v7h5V10"/></svg>礦村</button>
+    </div>
   </section>
   <div id="focusPrompt"></div>
   <div id="haul" role="status"></div>
@@ -61,8 +73,8 @@
         </g>
       </svg>
       <div>
-        <h1 id="gameTitle">脈衝鎬</h1>
-        <p>深層礦脈</p>
+        <h1 id="gameTitle">星墜礦坑</h1>
+        <p>開放世界</p>
       </div>
     </header>
     <section class="invite" aria-labelledby="phoneTitle">
@@ -133,6 +145,9 @@
 <script src="js/dig-queue.js"></script>
 <script src="js/trail.js"></script>
 <script src="js/solo-touch.js"></script>
+<script src="js/village.js"></script>
+<script src="js/exchange.js"></script>
+<script src="js/resonance.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

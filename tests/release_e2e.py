@@ -90,8 +90,10 @@ def forge(screen):
     panel = screen.locator("#pcPanel")
     start = panel.locator('button[data-a="forgeStart"][data-mat="2"]')
     resume = panel.locator('[data-a="forgeResume"]')
+    panel.locator('.imprints input[value="rift"] + span').click()
     start.click()
     expect(screen.locator("#forgeCv")).to_be_visible()
+    assert screen.evaluate("__game.me.forge.sigil === 'rift'")
     expect(panel.locator("h3")).to_be_in_viewport()
     screen.locator("#forgeX").click()
     resume.click()
@@ -134,6 +136,8 @@ def forge(screen):
     assert screen.evaluate("window.quenchedByInput"), "quench fell back to timeout"
     expect(screen.locator("#forgeCv")).to_be_hidden()
     expect(screen.locator("#pickName")).to_contain_text("翠晶")
+    expect(screen.locator("#pickName")).to_contain_text("裂地")
+    assert screen.evaluate("__game.me.pick.trace.back.length === 41 && __game.me.pick.trace.edge.length === 31")
     screen.wait_for_function("__game.stats.triangles > 0")
     print("PASS desktop controls, pause, resume, workshop panel and quench", flush=True)
 

@@ -59,7 +59,8 @@ document.addEventListener('pointerdown',()=>audio.unlock(),{once:true});
 document.addEventListener('keydown',()=>audio.unlock(),{once:true});
 function homeStats() {
   $('sand').textContent=player.sand;
-  $('start').querySelector('span').textContent=book.run?'繼續遠征':'開始遠征';
+  $('start').querySelector('span').textContent=book.run?'繼續遠征':'星核遠征';
+  $('start').querySelector('small').textContent=book.run?'第 '+book.run.level+' 層':'單人挑戰';
   $('shop').querySelector('i').hidden=!Object.values(player.ranks).some(n=>COST[n]<=player.sand);
 }
 function overlay(kind,sub,title,html,back=close,wide=false) {
@@ -192,7 +193,7 @@ function shop() {
       '<span><strong>'+label+'　'+rank+' / 3</strong><small>'+note+'</small></span>'+
       '<em>'+(cost?cost+' 星砂':'已滿級')+'</em></button>';
   });
-  overlay('shop','WORKSHOP','礦工工坊','<p class="reward">持有 '+player.sand+' 星砂</p>'+options.join('')+
+  overlay('shop','WORKSHOP','遠征工坊','<p class="reward">持有 '+player.sand+' 星砂</p>'+options.join('')+
     '<p>結算時每 100 分換 1 星砂。升級永久保留，從下一局生效。</p>');
   for (const btn of $('content').querySelectorAll('[data-id]')) btn.onclick=()=>{
     if (!book.buy(btn.dataset.id)) { conflicted(); return; }
@@ -203,9 +204,25 @@ function album() {
   audio.play('tap');
   const table=Object.entries(records).map(([kind,note])=>'<div class="option">'+img(kind)+
     '<span><strong>'+names[kind]+'　× '+(player.seen[kind]||0)+'</strong><small>'+note+'</small></span></div>');
-  overlay('album','FIELD NOTES','礦坑圖鑑',
+  overlay('album','FIELD NOTES','遠征圖鑑',
     '<div class="metricsRow"><span>最高分<b>'+player.best+'</b></span><span>探索次數<b>'+player.runs+'</b></span>'+
     '<span>成功次數<b>'+player.wins+'</b></span></div><div class="tally">'+table.join('')+'</div>',close,true);
+}
+function guideRows(items) {
+  return items.map(([asset,title,note])=>
+    '<div class="option">'+img(asset)+'<span><strong>'+title+'</strong><small>'+note+'</small></span></div>').join('');
+}
+function homeGuide() {
+  audio.play('tap');
+  const tips=[
+    ['pick','多人共探','新礦區隨機生成礦脈，挖過的地方不會補礦。想用手機揮鎬，請選「體感配對」。'],
+    ['pulse','聽脈採礦','靠近岩壁，點「聽脈」或按 Q。光環縮進金圈時敲下，連中三拍震碎岩層。'],
+    ['bag','回礦村','點「礦村」或按 M。把礦石賣給商店、在交易所賣給玩家，或到鍛造坊切割、開刃、錘擊、淬火。']
+  ];
+  overlay('help','STARFALL','開放世界',guideRows(tips)+
+    '<a class="gold" href="'+$('world').getAttribute('href')+'">進入開放世界</a>'+
+    action('soloGuide','單人挑戰 · 星核遠征指南'),close,true);
+  $('soloGuide').onclick=()=>guide(homeGuide);
 }
 function guide(back=close) {
   if (after || field.busy) return;
@@ -216,8 +233,7 @@ function guide(back=close) {
     ['barrel','一鎬連鎖','相鄰同色寶石一起碎開。火藥桶能炸開周圍九格，星核要親手挖。'],
     ['pulse','完美重擊','按住，指針進入綠區時放開，擊碎旁邊的岩石。蓄滿 3 格，點閃電再選任意礦格免費爆破。']
   ];
-  overlay('help','HOW TO PLAY','遠征指南',steps.map(([asset,label,note])=>
-    '<div class="option">'+img(asset)+'<span><strong>'+label+'</strong><small>'+note+'</small></span></div>').join('')+
+  overlay('help','HOW TO PLAY','遠征指南',guideRows(steps)+
     action('gotit','知道了',true),back,true);
   $('gotit').onclick=goBack;
 }
@@ -235,7 +251,7 @@ function status(phase) {
   const paired=phase==='paired';
   const wasPaired=$('pair').classList.contains('connected');
   $('pair').classList.toggle('connected',paired);
-  $('pair').querySelector('span').textContent=paired?'手機已配對':'手機配對';
+  $('pair').querySelector('span').textContent=paired?'手把已配對':'遠征手把';
   if (paired) {
     if (dialog==='pair') close();
     message('手機配對成功，可從任一裝置開始');
@@ -256,14 +272,14 @@ function pair() {
   pad=connectPad({snapshot:()=>run && {...run,paused:run.phase==='playing' && Boolean(dialog)},input:remote,status});
   const qr=qrcode(0,'M');
   qr.addData(pad.url); qr.make();
-  overlay('pair','CONTROLLER','手機配對','<div class="qr">'+qr.createSvgTag({cellSize:4,margin:0,scalable:true})+
+  overlay('pair','CONTROLLER','遠征手把','<div class="qr">'+qr.createSvgTag({cellSize:4,margin:0,scalable:true})+
     '</div><strong id="room">'+pad.room+'</strong><p id="connection">正在連接配對伺服器…</p>'+
-    '<p>手機會變成觸控礦圖。用同一台裝置遊玩可以直接開始遠征。</p>'+
+    '<p>這支手機可操作星核遠征的礦圖。想在開放世界揮鎬，請從首頁選「體感配對」。</p>'+
     (['localhost','127.0.0.1'].includes(location.hostname)?'<p>跨裝置請從區網 IP 或 HTTPS 開啟主畫面。</p>':'')+
     '<a class="utility" href="dive-pad.html">這台當手把</a>');
 }
 $('pair').onclick=pair; $('shop').onclick=shop; $('album').onclick=album; $('start').onclick=start;
-$('leave').onclick=descend; $('help').onclick=()=>guide(); $('pause').onclick=pause;
+$('leave').onclick=descend; $('help').onclick=()=>run?guide():homeGuide(); $('pause').onclick=pause;
 for (let i=0;i<26;i++) {
   const dot=document.createElement('i');
   dot.style.cssText='left:'+Math.random()*100+'%;top:'+Math.random()*115+'%;animation-duration:'+(7+Math.random()*10)+'s;animation-delay:-'+Math.random()*16+'s';

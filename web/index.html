@@ -36,7 +36,7 @@
   <button class="round" id="pause" title="暫停" aria-label="暫停" hidden><svg><use href="#i-pause"/></svg></button>
 </div>
 <main id="home">
-  <div class="purse"><img src="dive/art/bag.webp" alt=""><strong id="sand">0</strong> 星砂</div>
+  <a id="motion" class="utility" href="/mine.html"><svg><use href="#i-phone"/></svg>體感配對</a>
   <div class="lobby">
     <div class="brand">
       <svg class="crest" viewBox="0 0 440 76" aria-hidden="true">
@@ -51,18 +51,19 @@
       <div class="roman" lang="en">STARFALL</div>
     </div>
     <div class="launch">
-      <button id="start" class="gold"><img alt="" src="dive/art/pick.webp"><span>開始遠征</span><svg><use href="#i-chevron"/></svg></button>
-      <div class="shortcut">
-        <button id="shop"><svg><use href="#i-hammer"/></svg>工坊<i hidden></i></button>
-        <span></span>
-        <button id="album"><svg><use href="#i-book"/></svg>圖鑑</button>
-      </div>
+      <a id="world" class="gold" href="/mine.html?enter=world" aria-describedby="worldFeatures"><img alt="" src="dive/art/pick.webp">進入開放世界<svg><use href="#i-chevron"/></svg></a>
+      <div id="worldFeatures">商店收購<svg><use href="#i-star"/></svg>玩家交易<svg><use href="#i-star"/></svg>親手鍛造</div>
     </div>
   </div>
-  <div class="foot">
-    <button id="pair" class="utility"><svg><use href="#i-phone"/></svg><span>手機配對</span></button>
-    <a class="utility" href="mine.html"><svg><use href="#i-team"/></svg>多人礦區<svg class="chevron"><use href="#i-chevron"/></svg></a>
-  </div>
+  <section class="expedition" aria-label="單人挑戰・星核遠征">
+    <button id="start"><img src="dive/art/core.webp" alt=""><span>星核遠征</span><small>單人挑戰</small><svg><use href="#i-chevron"/></svg></button>
+    <div class="purse" title="星核遠征專用"><img src="dive/art/bag.webp" alt=""><span><span>遠征</span>星砂</span><strong id="sand">0</strong></div>
+    <div class="shortcut">
+      <button id="shop"><svg><use href="#i-hammer"/></svg>遠征工坊<i hidden></i></button>
+      <button id="album"><svg><use href="#i-book"/></svg>圖鑑</button>
+      <button id="pair"><svg><use href="#i-phone"/></svg><span>遠征手把</span></button>
+    </div>
+  </section>
 </main>
 <main id="play" hidden>
   <header>
