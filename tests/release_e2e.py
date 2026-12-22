@@ -4,6 +4,7 @@ Starts an isolated local world. The station coordinates and starting materials a
 fixtures. Input, WebSockets, crafting events, renderer and ledger are the game's.
 """
 
+import json
 import os
 import re
 import shutil
@@ -16,7 +17,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Slow software WebGL must not turn a 24-second grind into minutes. Run extra
+# Slow software WebGL must not turn the grind into minutes. Run extra
 # 50 ms controller ticks per displayed frame only while a key is held for that
 # step. The original controller decides when to finish and what score to send.
 STEP_CLOCK = """
@@ -48,6 +49,9 @@ Object.defineProperty(window, 'ForgeScene', {
 @contextmanager
 def dev_server():
     with tempfile.TemporaryDirectory(prefix="mining-smoke-") as data:
+        # Keep the finite starting layout reproducible, with no pre-mined cells.
+        meta = {"id": "beginner", "seed": 11, "created": 1000, "mined": [0]*5, "n": 0}
+        (Path(data) / "world-beginner.json").write_text(json.dumps({"meta": meta, "log": []}))
         with subprocess.Popen(
             ["node", "dev/server.mjs", "0"],
             cwd=ROOT,
@@ -86,8 +90,10 @@ def forge(screen):
     panel = screen.locator("#pcPanel")
     start = panel.locator('button[data-a="forgeStart"][data-mat="2"]')
     resume = panel.locator('[data-a="forgeResume"]')
+    panel.locator('.imprints input[value="rift"] + span').click()
     start.click()
     expect(screen.locator("#forgeCv")).to_be_visible()
+    assert screen.evaluate("__game.me.forge.sigil === 'rift'")
     expect(panel.locator("h3")).to_be_in_viewport()
     screen.locator("#forgeX").click()
     resume.click()
@@ -130,6 +136,8 @@ def forge(screen):
     assert screen.evaluate("window.quenchedByInput"), "quench fell back to timeout"
     expect(screen.locator("#forgeCv")).to_be_hidden()
     expect(screen.locator("#pickName")).to_contain_text("翠晶")
+    expect(screen.locator("#pickName")).to_contain_text("裂地")
+    assert screen.evaluate("__game.me.pick.trace.back.length === 41 && __game.me.pick.trace.edge.length === 31")
     screen.wait_for_function("__game.stats.triangles > 0")
     print("PASS desktop controls, pause, resume, workshop panel and quench", flush=True)
 
@@ -280,7 +288,7 @@ def interrupted_start(browser, origin):
         close() { this.readyState = 3; }
       };
     }""")
-    page.goto(origin + "/?world=partial")
+    page.goto(origin + "/mine.html?world=partial")
     page.locator("#kb").click()
     page.wait_for_function(
         "window.__game && __game.W && !__game.WI.online && __game.stats.triangles > 0",
@@ -290,6 +298,61 @@ def interrupted_start(browser, origin):
     assert not errors, errors
     page.close()
     print("PASS interrupted initial world handshake", flush=True)
+
+
+def first_pick(browser, origin):
+    """One phone, empty bag. No position injection, forced results or dev grants."""
+    page = browser.new_page(
+        viewport={"width": 390, "height": 844},
+        device_scale_factor=.4, has_touch=True, is_mobile=True,
+    )
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.set_default_timeout(60000)
+    session = page.context.new_cdp_session(page)
+
+    @contextmanager
+    def press(selector):
+        rect = page.locator(selector).bounding_box()
+        point = {"x": rect["x"] + rect["width"] / 2, "y": rect["y"] + rect["height"] / 2}
+        session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point]})
+        try:
+            yield
+        finally:
+            session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+    try:
+        page.goto(origin + "/mine.html?world=beginner")
+        page.wait_for_function("window.__game?.WI.conn && __game.me")
+        assert page.evaluate("__game.me.gold === 0 && !__game.me.ore.some(Boolean)")
+        page.tap("#depart")
+        for _ in range(4):
+            page.wait_for_function("!__game.guiding")
+            if page.evaluate("__game.focused"):
+                with press("#soloMine"):
+                    page.wait_for_function("!__game.mining && !__game.pending")
+            if page.evaluate("__game.goal.canSell"):
+                break
+            page.tap("#soloGuide")
+        assert page.evaluate("__game.goal.canSell && __game.me.ore[1] >= 13")
+        page.tap("#soloGuide")
+        page.tap("#pcPanel [data-suggest]")
+        page.wait_for_function("__game.goal.ready")
+        assert page.evaluate("__game.me.ore[1] >= 8 && __game.me.gold === 30")
+        page.tap("#soloGuide")
+        page.tap('#pcPanel [data-a="forgeStart"][data-mat="1"]')
+        page.wait_for_function("__game.forgeStep === 'cut'")
+        with press("#forgeCv"):
+            page.wait_for_function("__game.forgeStep === 'edge'")
+        page.tap("#pcPanel [data-a=quench]")
+        page.wait_for_function("__game.forgeStep === 'quench'")
+        with press("#forgeCv"):
+            page.wait_for_function("!__game.forgeStep && __game.me.pick.tier === 1")
+        assert page.evaluate("__game.goal.tier === 2 && __game.me.gold === 0")
+        assert not errors, errors
+        print("PASS one-phone journey from empty bag to copper pick", flush=True)
+    finally:
+        page.close()
 
 
 def run(browser, url):
@@ -320,7 +383,7 @@ def run(browser, url):
     watch(screen)
     screen.add_init_script(STEP_CLOCK)
     try:
-        screen.goto(f"{url}/?art=moss&quality=lite&world=smoke")
+        screen.goto(f"{url}/mine.html?art=moss&quality=lite&world=smoke")
         wait_for_world(screen, "moss")
         screen.locator("#kb").click()
         screen.evaluate(
@@ -361,6 +424,7 @@ if __name__ == "__main__":
         )
         try:
             interrupted_start(chromium, origin)
+            first_pick(chromium, origin)
             run(chromium, origin)
         finally:
             chromium.close()

@@ -40,9 +40,26 @@ body:has(#pair:not(.hidden)) :is(#hud, #forgeX) { visibility:hidden; }
 #pair :is(button, a):focus-visible { outline:2px solid var(--jade); outline-offset:4px; }
 #pair .card {
   grid-area:menu;
+  position:relative;
   display:flex;
   flex-direction:column;
   text-shadow:0 2px 4px #03191a;
+}
+#pair .back-home {
+  display:inline-flex;
+  align-self:flex-start;
+  align-items:center;
+  gap:.5em;
+  padding:.65em 0;
+  font-size:.9em;
+  text-decoration:none;
+  color:var(--muted);
+}
+.back-home svg { color:var(--gold); }
+#pair .back-home:hover { color:var(--paper); }
+@media (min-width:576px) and (min-height:701px) {
+  #pair .back-home { position:absolute; top:0; left:0; }
+  .masthead .crest { max-width:42%; }
 }
 .masthead {
   text-align:center;

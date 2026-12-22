@@ -3,6 +3,12 @@
 // 畫面是功能版，正式的 3D 鍛造坊由 3D 美術（Codex）照 docs/art-style/forge-brief.md 做了再換上。
 (function (root) {
   const TAU = Math.PI * 2, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, t) => a + (b - a) * t;
+  const hints = {
+    pc:['左右微移滑鼠或輕按 A / D', '按住左鍵或 W，左右掃過刀刃，放開散熱', '光圈合攏時點擊或按空白鍵，也可直接淬火', '按住左鍵或空白鍵一秒'],
+    touch:['左右輕拖修正', '按住左右拖曳磨刃，放開降溫', '光圈合攏時輕點，或直接淬火', '按住畫面一秒淬火'],
+    stick:['搖桿左右輕推修正', '搖桿向上推，左右掃過刀刃，放開散熱', '光圈合攏時按錘擊，也可直接淬火', '按住入水一秒，讓刀身冷卻'],
+    gyro:['左右微傾手機', '向前壓，左右掃過刀刃，抬起散熱', '光圈合攏時小幅揮動，或直接淬火', '手機頂端朝下，拿穩一秒'],
+  };
   // 鎬頭的輪廓（單位：0–1），切割時沿著它走一圈
   const PROFILE = (() => { const pts = [];
     for (let i = 0; i <= 40; i++) { const u = i / 40, a = lerp(-2.6, -0.55, u); pts.push([0.5 + Math.cos(a) * 0.42, 0.78 + Math.sin(a) * 0.42]); }      // 上緣弧
@@ -24,9 +30,23 @@
     const P = (x, y) => [OX() + x * S(), OY() + y * S()];
 
     function begin(step, info = {}) {
-      st = {step, t:0, info, done:false};
-      if (step === 'cut') Object.assign(st, {dur:11, dev:0, devSum:0, n:0, notch:0, trail:[], jit:0, jv:0});
-      if (step === 'edge') Object.assign(st, {dur:24, seg:new Array(12).fill(0), heat:0, cracks:0, over:false, pos:0.5, press:0});
+      const quick = info.pace === 'quick';
+      st = { step, t: 0, info, quick, done: false };
+      if (step === 'cut')
+        Object.assign(st, {
+          dur: quick ? 5 : 11, dev: 0, devSum: 0, n: 0, notch: 0, trail: [], jit: 0, jv: 0,
+          drift: quick ? Math.random() * Math.PI * 2 : 0,
+        });
+      if (step === 'edge')
+        Object.assign(st, {
+          dur: quick ? 7 : 24,
+          seg: new Array(12).fill(0),
+          heat: 0,
+          cracks: 0,
+          over: false,
+          pos: 0.5,
+          press: 0,
+        });
       if (step === 'hammer') Object.assign(st, {phase:0, period:1.25, last:null, q:info.q || 0, fail:info.fail, cost:info.cost, glow:0, shake:0, wait:false});
       if (step === 'quench') Object.assign(st, {dur:7, still:0, steam:0});
       cv.classList.add('on');
@@ -35,7 +55,7 @@
     // 輸入：rel＝相對這一步開始時的手機轉動 {yaw, pitch, roll}（弧度，手機座標）；gesture＝手勢事件
     let rel = {yaw:0, pitch:0, roll:0}, wobble = 0;
     function input(r) { if (r.rel) { const w = Math.abs(r.rel.yaw - rel.yaw) + Math.abs(r.rel.pitch - rel.pitch) + Math.abs(r.rel.roll - rel.roll); wobble = wobble * 0.8 + w; rel = r.rel; }
-      if (r.gesture && st && st.step === 'hammer' && !st.wait) { const ph = st.phase, timing = 1 - clamp(Math.min(ph, 1 - ph) / 0.22, 0, 1), s = r.gesture.s ?? 0.7, force = 1 - clamp(Math.abs(s - 0.65) / 0.45, 0, 1);
+      if (r.gesture && st && st.step === 'hammer' && !st.wait && !st.boom) { const ph = st.phase, timing = 1 - clamp(Math.min(ph, 1 - ph) / 0.22, 0, 1), s = r.gesture.s ?? 0.7, force = 1 - clamp(Math.abs(s - 0.65) / 0.45, 0, 1);
         const prec = +(0.15 + 0.85 * (0.7 * timing + 0.3 * force)).toFixed(2); st.wait = true; st.lastPrec = prec; return {step:'hammer', prec, timing, force}; }
       return null; }
     function result(r) {   // 伺服器回來的鍛造結果（錘擊成功、爆炸）
@@ -57,14 +77,25 @@
       const blank = (alpha = 1) => { g.save(); g.globalAlpha = alpha; g.beginPath(); PROFILE.forEach((p, i) => { const [x, y] = P(p.x, p.y); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath();
         const gr = g.createLinearGradient(0, OY(), 0, OY() + S()); gr.addColorStop(0, '#9aa3ab'); gr.addColorStop(1, '#4b5157'); g.fillStyle = gr; g.fill(); g.restore(); };
 
+      const tip = hints[root.document?.body?.dataset?.controls] || hints.gyro;
+      const remaining = st.dur && Math.ceil(Math.max(0, st.dur - st.t));
       if (st.step === 'cut') {
         // 鋼胚是一大塊方板，沿著輪廓切。手機像方向盤：左右傾斜＝刀往外／往裡偏。砂輪會抖，很難切到完美。
-        title('切割輪廓', '手機像方向盤左右傾，讓火花沿著白線走・往裡切太深會缺一塊');
         const [x0, y0] = P(0.05, 0.3), [x1, y1] = P(0.95, 1.0); g.fillStyle = '#5b6168'; g.fillRect(x0, y0, x1 - x0, y1 - y0);
         g.setLineDash([8 * u, 8 * u]); g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2 * u; g.beginPath(); PROFILE.forEach((p, i) => { const [x, y] = P(p.x, p.y); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); g.setLineDash([]);
         const prog = clamp(st.t / st.dur, 0, 1), s = prog * PROFILE.L, p = at(s);
-        st.jv += (Math.random() - 0.5) * 0.35 * dt; st.jv *= 0.96; st.jit = clamp(st.jit + st.jv, -0.03, 0.03);   // 砂輪抖動
-        st.dev = clamp(-rel.roll * 0.12 + st.jit, -0.09, 0.09);                                                  // 往右傾＝往外
+        if (st.quick) {
+          // 每次切割只抽一次起始相位。兩段平滑偏移讓玩家能預判和修正，避免低幀率時砂輪亂跳。
+          st.jit = 0.027 * Math.sin(st.t * 2.4 + st.drift) + 0.006 * Math.sin(st.t * 5.2);
+          st.dev = clamp(st.jit - rel.roll * 0.068, -0.09, 0.09);
+        } else {
+          st.jv += (Math.random() - 0.5) * 0.35 * dt;
+          st.jv *= 0.96;
+          st.jit = clamp(st.jit + st.jv, -0.03, 0.03);
+          st.dev = clamp(-rel.roll * 0.12 + st.jit, -0.09, 0.09);
+        }
+        const direction = Math.abs(st.dev) < 0.014 ? '沿線切割' : st.dev > 0 ? '← 往左微調' : '往右微調 →';
+        title('切割輪廓　' + remaining + 's', tip[0] + '　' + direction);
         const cx = p.x + p.nx * st.dev, cy = p.y + p.ny * st.dev; st.trail.push([cx, cy, st.dev]);
         if (st.t < st.dur) { st.devSum += Math.abs(st.dev); st.n++; if (st.dev < -0.035) st.notch += dt; }
         g.lineWidth = 3 * u; for (let i = 1; i < st.trail.length; i++) { const a = st.trail[i - 1], b = st.trail[i], bad = Math.abs(b[2]) > 0.035; g.strokeStyle = bad ? (b[2] < 0 ? '#ff5a3c' : '#ffb347') : '#fff3cf'; const [ax, ay] = P(a[0], a[1]), [bx, by] = P(b[0], b[1]); g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke(); }
@@ -76,11 +107,18 @@
       }
       else if (st.step === 'edge') {
         // 開刃：手機左右轉＝砂輪在刀刃上的位置；手機頂端往前壓＝壓力。壓越大磨越快、也越燙，過熱會裂。
-        title('開刃研磨', '手機左右轉移動位置・頂端往前壓＝壓力・太燙會裂開，抬起來讓它降溫');
+        title('開刃研磨　' + remaining + 's', tip[1]);
         blank();
-        st.pos = clamp(0.5 - rel.yaw * 1.1, 0, 1); st.press = clamp(-rel.pitch / 0.5, 0, 1);
-        const i = Math.min(11, Math.floor(st.pos * 12)); if (st.press > 0.05 && st.t < st.dur) { st.seg[i] = Math.min(1.8, st.seg[i] + st.press * dt * 0.9); }
-        st.heat = clamp(st.heat + (st.press * 0.55 - 0.32) * dt, 0, 1.2);
+        // 純觸控搖桿共用半徑，斜推也要能同時抵達刃尖和磨出火花。
+        st.pos = clamp(0.5 - rel.yaw * (st.quick ? 1.5 : 1.1), 0, 1);
+        st.press = clamp(-rel.pitch / (st.quick ? 0.36 : 0.5), 0, 1);
+        const i = Math.min(11, Math.floor(st.pos * 12));
+        if (st.press > 0.05 && st.t < st.dur) {
+          // 快速模式每段約 0.29 秒磨完。兩次 2 秒的掃磨，中間抬起 1 秒散熱。
+          st.seg[i] = Math.min(1.8, st.seg[i] + st.press * dt * (st.quick ? 3.4 : 0.9));
+        }
+        const warming = st.quick ? st.press * 0.85 - 0.5 : st.press * 0.55 - 0.32;
+        st.heat = clamp(st.heat + warming * dt, 0, 1.2);
         if (st.heat >= 1 && !st.over) { st.over = true; st.cracks++; for (let k = 0; k < 20; k++) fx.push({x:0.5, y:0.6, vx:(Math.random() - 0.5) * 1.5, vy:-Math.random(), life:0.5, c:'#ff5a3c'}); }
         if (st.heat < 0.7) st.over = false;
         for (let k = 0; k < 12; k++) { const p = at(PROFILE.L * (0.02 + k / 12 * 0.42)), [x, y] = P(p.x, p.y), v = st.seg[k];
@@ -91,32 +129,38 @@
         const cov = st.seg.reduce((a, v) => a + Math.min(1, v), 0) / 12, overg = st.seg.filter(v => v > 1.4).length / 12;
         const acc = clamp(cov - overg * 0.5 - st.cracks * 0.08, 0, 1);
         bar(OY() + S() * 1.0, cov, '#cfe8ff', `研磨完成度 ${Math.round(cov * 100)}%${overg ? `・磨太薄 ${Math.round(overg * 12)} 段` : ''}`);
-        bar(OY() + S() * 1.1, st.heat, st.heat > 0.8 ? '#ff5a3c' : '#ffb347', `溫度${st.heat > 0.8 ? '・太燙了，抬起來！' : ''}${st.cracks ? `・裂痕 ${st.cracks}` : ''}`);
+        bar(OY() + S() * 1.1, st.heat, st.heat > 0.8 ? '#ff5a3c' : '#ffb347', `溫度${st.heat > 0.8 ? '・暫停研磨，等刀刃降溫' : ''}${st.cracks ? `・裂痕 ${st.cracks}` : ''}`);
         if ((cov >= 0.999 || st.t >= st.dur) && !st.done) { st.done = true; ev = {step:'edge', acc:+acc.toFixed(3), cracks:st.cracks}; }
       }
       else if (st.step === 'hammer') {
         // 錘擊：光圈縮到刀身上的那一刻劈下去（像揮鎬一樣），準不準、力道對不對會降低爆炸率
-        title(`錘擊附魔　+${st.q}`, st.wait ? '……' : '光圈縮到中間時，像挖礦一樣劈下去・手機可以按「淬火」收手');
+        title(`錘擊附魔　+${st.q}`, st.wait ? '等待錘擊結果…' : tip[2]);
         const sh = (st.shake *= 0.85) * 10 * u; g.save(); g.translate((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh);
         const [ax, ay] = P(0.5, 0.95); g.fillStyle = '#2b2b30'; g.fillRect(ax - S() * 0.4, ay, S() * 0.8, S() * 0.12); g.fillRect(ax - S() * 0.25, ay + S() * 0.12, S() * 0.5, S() * 0.18);
         if (!st.boom) { blank(); if (st.glow > 0) { st.glow -= dt; g.save(); g.globalAlpha = clamp(st.glow, 0, 1) * 0.8; g.shadowColor = '#ffd678'; g.shadowBlur = 40 * u; blank(); g.restore(); } }
-        if (!st.wait && !st.boom) { st.phase = (st.phase + dt / st.period) % 1; const r = lerp(170, 26, st.phase) * u, [cx, cy] = P(0.5, 0.62), near = Math.min(st.phase, 1 - st.phase) < 0.12;
+        if (!st.wait && !st.boom) { st.phase = (st.phase + dt / st.period) % 1; const opening = st.phase < 0.12 ? st.phase :
+            st.phase < 0.28 ? lerp(0.12, 1, (st.phase - 0.12) / 0.16) : (1 - st.phase) / 0.72;
+          const r = lerp(26, 170, opening) * u, [cx, cy] = P(0.5, 0.62), near = Math.min(st.phase, 1 - st.phase) < 0.12;
           g.strokeStyle = near ? '#ffe9a8' : 'rgba(255,233,168,.55)'; g.lineWidth = (near ? 5 : 3) * u; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.stroke(); g.strokeStyle = 'rgba(255,255,255,.35)'; g.beginPath(); g.arc(cx, cy, 26 * u, 0, TAU); g.stroke(); }
         g.restore();
         g.textAlign = 'center'; g.font = `${15 * u}px system-ui`; g.fillStyle = '#f1dcb8';
-        if (st.fail != null) g.fillText(`下一錘爆炸機率約 ${Math.round(st.fail * 100)}%${st.cost ? `・花費 ${st.cost.gold} 金幣＋1 顆礦` : ''}`, W / 2, OY() + S() * 1.2);
+        if (st.fail != null) g.fillText(`下一錘爆炸機率約 ${Math.round(st.fail * 100)}%${st.cost ? `・花費 ${st.cost.gold} 金幣＋${st.cost.ore} 顆礦` : ''}`, W / 2, OY() + S() * 1.2);
         if (st.attr) g.fillText(`上一錘：${st.attr} +1`, W / 2, OY() + S() * 1.27);
         if (st.boom) { st.boom += dt; g.fillStyle = `rgba(255,240,210,${Math.max(0, 0.9 - st.boom)})`; g.fillRect(0, 0, W, H); g.fillStyle = '#ff7a4a'; g.font = `900 ${64 * u}px system-ui`; g.fillText('爆炸了', W / 2, H / 2); }
       }
       else if (st.step === 'quench') {
         // 淬火：手機頂端朝下快速插進水裡，然後拿穩不動
-        title('淬火定型', '把手機頂端朝下插進水桶，拿穩 1 秒');
+        title('淬火定型', tip[3]);
         const [bx, by] = P(0.5, 0.95); g.fillStyle = '#1c2a33'; g.fillRect(bx - S() * 0.3, by - S() * 0.2, S() * 0.6, S() * 0.35); g.fillStyle = '#3d6b80'; g.fillRect(bx - S() * 0.28, by - S() * 0.18, S() * 0.56, S() * 0.05);
-        const down = rel.pitch < -0.9 || Math.abs(rel.roll) > 2.2, steady = wobble < 0.06;
+        const down = rel.pitch < -0.9 || Math.abs(rel.roll) > 2.2;
+        // 入水動作本身不算晃動，按住一秒就能完成；入水後仍需拿穩。
+        if (st.quick && down && !st.dipped) wobble = 0;
+        st.dipped = down;
+        const steady = wobble < 0.06;
         st.still = down && steady ? st.still + dt : Math.max(0, st.still - dt * 2);
         g.save(); g.translate(0, down ? S() * 0.35 : 0); blank(); g.restore();
         if (down) for (let k = 0; k < 3; k++) fx.push({x:0.5 + (Math.random() - 0.5) * 0.4, y:0.85, vx:(Math.random() - 0.5) * 0.3, vy:-0.6 - Math.random() * 0.5, life:1, c:'rgba(230,240,255,.5)'});
-        bar(OY() + S() * 1.15, st.still / 1, '#9fd8ff', down ? (steady ? '拿穩…' : '別晃') : '頂端朝下插進去');
+        bar(OY() + S() * 1.15, st.still / 1, '#9fd8ff', down ? (steady ? '拿穩…' : '別晃') : '等待入水');
         if (st.still >= 1 && !st.done) { st.done = true; ev = {step:'quench', ok:true}; }
         if (st.t > 12 && !st.done) { st.done = true; ev = {step:'quench', ok:true, late:true}; }   // 怎麼樣都插不進去：還是讓它完成，不卡關
       }

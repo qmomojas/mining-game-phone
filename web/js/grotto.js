@@ -563,7 +563,7 @@ window.Grotto = (() => {
         [182, -104, -100],
       ];
   // Project the player's two cut arcs onto the equipped head. Keep both tips
-  // and the socket fixed. The server retains only the notch after a reload.
+  // and the socket fixed. Older saves can have a notch but no arc samples.
   function finishedSections(trace, notch) {
     if (!trace && !notch) return target;
     const sections = [];
@@ -635,23 +635,92 @@ window.Grotto = (() => {
     return geo;
   }
 
-  function inlay(sections = target, thickness = 24) {
-    const pos = [];
-    for (let i = 1; i < sections.length; i++) {
-      const [a, b] = [sections[i - 1], sections[i]];
-      if (Math.min(Math.abs(a[0]), Math.abs(b[0])) < 90 || Math.min(a[2] - a[1], b[2] - b[1]) < 12) continue;
-      const vertex = ([x, , y], inset) => pos.push(x, y - inset, thickness / 2 + 0.3);
-      vertex(a, 7);
-      vertex(b, 7);
-      vertex(b, 4);
-      vertex(a, 7);
-      vertex(b, 4);
-      vertex(a, 4);
+  // Both the blade inlay and the forge mark are emissive, vertex-coloured
+  // enamel. Build them as one mesh, in the same millimetre space as blade().
+  const sigils = {
+    echo: [0x0e485b, 0x36f4e0, 0xb6fffc],
+    rift: [0x862307, 0xff8d19, 0xffef8c],
+    star: [0x522e8a, 0xc884ff, 0xffdeff],
+  };
+  function stamp({ tri, rod }, { sigil, attrs = {} }) {
+    const [shadow, hue, light] = sigils[sigil];
+    // A raised ridge has a lit face, a shaded return and two tapered points.
+    // Keep the ornament within the crown so it never becomes the VR tip.
+    function point(x, y, z, dx, dy, width) {
+      const scale = width / Math.hypot(dx, dy);
+      const mid = [x + dx * 0.32, y + dy * 0.32, z + 3];
+      const l = [mid[0] - scale * dy, mid[1] + scale * dx, z];
+      const r = [mid[0] + scale * dy, mid[1] - scale * dx, z];
+      const a = [x, y, z], b = [x + dx, y + dy, z];
+      tri(a, l, mid, hue);
+      tri(a, mid, r, shadow);
+      tri(l, mid, b, light);
+      tri(r, mid, b, hue);
     }
-    const geo = new T.BufferGeometry();
-    geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
-    geo.scale(0.001, 0.001, 0.001);
-    return geo;
+    if (sigil === 'echo') {
+      for (const [radius, z] of [[24, 54], [39, 40]]) {
+        const at = (i, r) => [r * Math.cos(i * tau / 28), r * Math.sin(i * tau / 28), z];
+        for (let i = 0; i < 28; i++) {
+          if (i % 14 === 0 || i % 14 === 13) continue;
+          const a = at(i, radius - 2), b = at(i, radius + 2);
+          const c = at(i + 1, radius - 2), d = at(i + 1, radius + 2);
+          tri(a, b, c, hue);
+          tri(b, d, c, i % 7 < 3 ? light : hue);
+          const inner = at(i, radius - 5);
+          tri(a, c, inner, shadow);
+          tri(c, at(i + 1, radius - 5), inner, shadow);
+        }
+      }
+      for (const side of [-1, 1]) {
+        point(side * 17, 0, 55, side * 23, 0, 5);
+        point(side * 41, 0, 32, side * 47, 4, 9);
+      }
+    } else if (sigil === 'rift') {
+      for (const side of [-1, 1]) {
+        // Interlocked saw teeth, cut away from the socket on both sides.
+        for (let i = 0; i < 3; i++) {
+          const x = side * (20 + i * 19), y = 19 - i * 4;
+          const z = i === 0 ? 52 : 35;
+          point(x, -y, z, side * 21, y * 2 + 6, 8 - i);
+          point(x + side * 20, y + 6, z, -side * 2, -y, 5);
+        }
+        point(side * 68, 1, 31, side * 29, 3, 5);
+      }
+    } else {
+      for (let i = 0; i < 8; i++) {
+        const x = Math.cos(i * tau / 8), y = Math.sin(i * tau / 8);
+        const reach = i % 2 ? 25 : i % 4 ? 33 : 57;
+        point(x * 14, y * 12, 51, x * reach, y * reach, i % 2 ? 5 : 8);
+      }
+      for (const side of [-1, 1]) point(side * 74, 4, 32, side * 14, 0, 4);
+    }
+
+    // Reading down the grip: strength, sharpness, luck, width. Each successive
+    // hammer roll thickens its band without touching the head or the grip point.
+    for (const [i, key] of ['power', 'sharp', 'luck', 'wide'].entries()) {
+      const level = Math.min(8, attrs[key] | 0);
+      if (level <= 0) continue;
+      const y = -128 - i * 18, w = 4 + level;
+      const color = [0xff7948, 0xabedff, 0xb5ef62, 0xe7a2ff][i];
+      rod([0, y - w - 2, 0], [0, y + 2, 0], 23, 23, dark, 10);
+      rod([0, y - w, 0], [0, y, 0], 24, 24, color, 10);
+      point(0, y + 3, 25, 0, -w - 6, 5);
+    }
+  }
+
+  function inlay(pick, pigment, sections = target, thickness = 24) {
+    const kit = shapes();
+    if (pick.q >= 2) {
+      for (let i = 1; i < sections.length; i++) {
+        const [a, b] = [sections[i - 1], sections[i]];
+        if (Math.min(Math.abs(a[0]), Math.abs(b[0])) < 90 || Math.min(a[2] - a[1], b[2] - b[1]) < 12) continue;
+        const vertex = ([x, , y], inset) => [x, y - inset, thickness / 2 + 0.3];
+        kit.tri(vertex(a, 7), vertex(b, 7), vertex(b, 4), pigment);
+        kit.tri(vertex(a, 7), vertex(b, 4), vertex(a, 4), pigment);
+      }
+    }
+    if (Object.hasOwn(sigils, pick.sigil)) stamp(kit, pick);
+    return kit.geometry().scale(0.001, 0.001, 0.001);
   }
 
   // The grip and sockets use metre-local coordinates throughout. Keep the first
@@ -665,6 +734,7 @@ window.Grotto = (() => {
         crystal: { value: new T.Color() },
         tier: { value: 0 },
         detail: { value: 0 },
+        craft: { value: new T.Vector2() },
       },
       side: T.DoubleSide,
       vertexColors: true,
@@ -683,6 +753,7 @@ window.Grotto = (() => {
         uniform sampler2D brush;
         uniform vec3 crystal, heat;
         uniform float tier, detail;
+        uniform vec2 craft;
         void main(){
           float x=bladeUV.x, h=bladeUV.y;
           float rough=texture2D(brush,vec2(x*2.8,h*.16)).r-.5;
@@ -716,6 +787,11 @@ window.Grotto = (() => {
           }
           vec3 steel=mix(body,lip,face.z)*polish;
           steel+=gloss*vec3(.17,.18,.19);
+          // Poor cuts retain scale on the cheek; grinding controls the
+          // brightness of the polish line along the actual lip.
+          float wear=(1.-face.z)*craft.x;
+          steel+=vec3(.21,.15,.10)*wear*(.53+rough);
+          steel+=vec3(.34,.45,.5)*face.z*craft.y*(1.-smoothstep(.01,.23,h));
           steel+=crystal*(.14*detail+.83*veins*(1.-face.z));
           steel=mix(steel,heat*(1.18-h*.46)*(.78+.26*polish),smoothstep(.0,.42,heat.r));
           gl_FragColor=vec4(steel,1.);
@@ -754,21 +830,15 @@ window.Grotto = (() => {
 
   const equipped = new WeakMap();
   let activeTool;
-  function setPick(group, { tier = 0, q = 0 } = {}) {
-    const initial = !activeTool;
+  function setPick(group, pick = {}) {
     activeTool = equipped.get(group) || equip(group);
-    activeTool.update({ tier, q });
-    // setMe publishes the ledger just after calling setPick. The first load
-    // may only have the server's notch flag, without local cut samples.
-    if (initial) {
-      const tool = activeTool;
-      Promise.resolve().then(() => {
-        if (window.__game?.me?.pick?.notch) tool.finish(null, true);
-      });
-    }
+    activeTool.update(pick, finishedSections(pick.trace, pick.notch));
   }
   function finishPick(trace) {
-    activeTool?.finish(trace, window.__game?.me?.pick?.notch);
+    const pick = window.__game?.me?.pick;
+    // Use the quantized ledger samples immediately after quenching, too.
+    // Otherwise the edge subtly changes when switching devices or reloading.
+    activeTool?.finish(pick?.trace || trace, pick?.notch);
   }
   function equip(group) {
     let tier = 0,
@@ -915,7 +985,16 @@ window.Grotto = (() => {
       }),
     ];
     const fitOrnaments = fitModules(haft, clamp, bezel, tiers);
-    const edge = new T.Mesh(inlay(), new T.MeshBasicMaterial({ side: T.DoubleSide }));
+    const edge = new T.Mesh(shapes().geometry(), new T.MeshBasicMaterial({ side: T.DoubleSide, vertexColors: true }));
+    edge.name = 'forge-mark';
+    let current, profile = [];
+    function refreshMark() {
+      edge.visible = q >= 2 || Object.hasOwn(sigils, current.sigil);
+      if (!edge.visible) return;
+      const pigment = steel.uniforms.crystal.value.clone().multiplyScalar(1.2);
+      edge.geometry.dispose();
+      edge.geometry = inlay(current, pigment, ...profile);
+    }
     head.add(edge);
     part(group, 'leather', (rod, tri, sleeve) => {
       const wrist = [0.062, -0.054, 0.066],
@@ -995,34 +1074,38 @@ window.Grotto = (() => {
       }
     });
     const heat = [0, 0x6b0f05, 0xe65c08, 0xffdf35].map((x) => new T.Color(x));
-    function update({ tier: rank = tier, q: plus = q }) {
+    function cutProfile(...args) {
+      head.geometry.dispose();
+      profile = args;
+      head.geometry = blade(...args);
+      refreshMark();
+    }
+    function update(pick, sections) {
+      const { tier: rank = tier, q: plus = q, cut = 0.7, edge: grind = 0.7 } = pick;
       tier = T.MathUtils.clamp(rank | 0, 0, 4);
       q = T.MathUtils.clamp(plus | 0, 0, 4);
+      current = { ...pick, tier, q };
       const u = steel.uniforms;
       u.tier.value = tier;
       u.detail.value = q / 4;
       u.crystal.value.setHex(tierColors[tier]);
-      edge.material.color.copy(u.crystal.value).multiplyScalar(1.2);
+      u.craft.value.set(cut - 0.7, grind - 0.7);
       if (q) fitOrnaments();
       tiers.forEach((m, i) => (m.visible = q > i));
-      edge.visible = q >= 2;
+      if (sections && sections !== (profile[0] || target)) cutProfile(sections);
+      else refreshMark();
     }
     update({ tier, q });
     const tool = {
       update,
       // Legacy preview controls count from 1, server refinements from +0.
       quality(level) {
-        update({ q: level - 1 });
+        update({ ...current, q: level - 1 });
       },
       finish(trace, notch) {
         this.cut(finishedSections(trace, notch));
       },
-      cut(...args) {
-        head.geometry.dispose();
-        edge.geometry.dispose();
-        head.geometry = blade(...args);
-        edge.geometry = inlay(...args);
-      },
+      cut: cutProfile,
       temperature(value) {
         const t = T.MathUtils.clamp(value, 0, 1) * 3,
           i = Math.min(2, Math.floor(t));

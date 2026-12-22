@@ -100,15 +100,7 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
   font-size:1.06em;
 }
 #bag span { display:flex; align-items:center; gap:.53em; }
-#bag i {
-  width:.82em;
-  height:1.02em;
-  clip-path:polygon(50% 0, 100% 26%, 84% 73%, 50% 100%, 16% 73%, 0 26%);
-  box-shadow:inset .35em .24em #ffffff57, inset -.18em -.22em #17254080;
-}
-#bag span:nth-child(2) i { clip-path:polygon(50% 0, 99% 78%, 50% 100%, 1% 78%); }
-#bag span:nth-child(3) i { clip-path:polygon(0 35%, 35% 53%, 65% 0, 100% 75%, 45% 100%, 9% 85%); }
-#bag span:nth-child(4) i { clip-path:polygon(50% 0, 70% 32%, 100% 50%, 70% 68%, 50% 100%, 30% 68%, 0 50%, 30% 32%); }
+#bag .mk-stone { width:1.35em; height:1.35em; }
 #bag b { min-width:1.24em; margin-left:auto; }
 #cross {
   position:absolute;
@@ -154,42 +146,6 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
   #bag span { gap:.25em; }
   #hint { bottom:5px; }
 }
-/* 八段教學只顯示目前的目標。 */
-#guide {
-  position:absolute;
-  left:var(--margin);
-  top:clamp(120px, 16vh, 196px);
-  width:clamp(224px, 21vw, 338px);
-  box-sizing:border-box;
-  padding:.75em 1.4em .95em 1em;
-  border-left:2px solid var(--gold);
-  background:linear-gradient(100deg, #102c2de8 15%, #112525bc 86%, transparent);
-  font-size:clamp(13px, .91vw, 17px);
-}
-#guide.min, #guide:not(:has(.now)) { display:none; }
-#guide .gt { font-size:.93em; color:var(--gold); font-weight:700; letter-spacing:.14em; }
-#steps {
-  margin:.55em 0 0;
-  padding:0;
-  list-style:none;
-  display:grid;
-  grid-template-columns:repeat(8, 1fr);
-  gap:.65em .3em;
-}
-#steps li { display:contents; }
-#steps li::before {
-  content:"";
-  grid-row:1;
-  height:3px;
-  background:#e3ecdd47;
-  transform:skew(-24deg);
-}
-#steps .done::before { background:#86debf; }
-#steps .now::before { background:#ffcf72; }
-#steps span { display:none; }
-#steps .now span { display:block; grid-column:1/-1; grid-row:2; }
-#steps b { color:var(--gold); }
-
 /* 礦脈（琥珀）及回村（藍色）的方向交由遊戲投影。 */
 #arrow, #homeArrow {
   position:absolute;
@@ -395,21 +351,6 @@ html, body { margin:0; height:100%; background:#02040a; overflow:hidden; font-fa
   padding-top:.7em;
 }
 #pcPanel .row .nm { flex:1; }
-#pcPanel .nm::before {
-  content:"";
-  display:inline-block;
-  width:.78em;
-  height:1em;
-  margin-right:.5em;
-  vertical-align:-.1em;
-  background:var(--ore);
-  clip-path:polygon(50% 0, 100% 26%, 84% 73%, 50% 100%, 16% 73%, 0 26%);
-  box-shadow:inset .31em .24em #ffffff57, inset -.18em -.22em #17254080;
-}
-#pcPanel .row:nth-of-type(1) { --ore:#61d0ba; }
-#pcPanel .row:nth-of-type(2) { --ore:#acd95d; }
-#pcPanel .row:nth-of-type(3) { --ore:#ff9368; }
-#pcPanel .row:nth-of-type(4) { --ore:#ff86c8; }
 #pcPanel .why { color:#ffbb9a; font-size:.86em; }
 #pcPanel button, #forgeX {
   box-sizing:border-box;

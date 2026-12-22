@@ -2,6 +2,7 @@
 // io.commitCarve(v, meta, player) 一次保存挖掘、世界統計、玩家帳本和去重紀錄。
 // 呼叫端需依世界排隊，同一玩家在多個頁籤的帳本更新也必須依序執行。
 import {cleanCarve, rateOk, WORLD_RADIUS} from './worldlog.js';
+import {marketMessage} from './market.js';
 import * as G from './game.js';
 
 const rnd = () => { const r = new Uint32Array(1); crypto.getRandomValues(r); return r[0] / 4294967296; };
@@ -85,6 +86,7 @@ export async function worldMessage(io, m) {
   if (m.t === 'carve') return carve(io, m);
   const {me} = io;
   if (!me.pid) return;
+  if (m.t === 'market') return marketMessage(io, m);
   if (m.t === 'pos') return position(io, m);
   if (m.t === 'sell' || m.t === 'blow' || m.t === 'forge') {
     const p = await io.getPlayer(me.pid);

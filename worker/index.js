@@ -1,6 +1,7 @@
 // Cloudflare Worker：靜態檔、單一螢幕和手機的配對房間、全服共用礦坑。
 import {PAGE, PER, WORLD_RADIUS, validWorldId, newMeta} from './worldlog.js';
 import {worldMessage, ensureCap} from './worldcore.js';
+import {limitMarket} from './market.js';
 import {allowOrigin, relayMessage} from './relay.js';
 import {oreIndex} from './ore.js';
 
@@ -141,6 +142,10 @@ export class World {
     let m;
     try { m = JSON.parse(msg); } catch { return; }
     if (!m || typeof m.t !== 'string') return;
+    if (m.t === 'market') {
+      const limited = limitMarket(ws, m);
+      if (limited) return send(ws, JSON.stringify(limited));
+    }
     return this.run(async () => {
       await this.load();
       const {storage} = this.state;
@@ -158,6 +163,23 @@ export class World {
         meta:this.meta, ore:this.ore, me,
         getPlayer: pid => storage.get('pl:' + pid),
         savePlayer: p => storage.put('pl:' + p.pid, p),
+        getLots: async () => (await storage.get('lots')) ?? [],
+        getReceipt: key => storage.get('trade:' + key),
+        commitMarket: (lots, players, key, receipt) => {
+          const changes = {lots};
+          if (key) changes['trade:' + key] = receipt;
+          for (const p of players) changes['pl:' + p.pid] = p;
+          return storage.put(changes);
+        },
+        toPlayer: (pid, o) => {
+          // 休眠喚醒後尚未發話的分頁仍保有登入時的連線附件。
+          const text = JSON.stringify(o);
+          for (const peer of this.state.getWebSockets()) {
+            if (peer === ws || !open(peer)) continue;
+            const session = this.conns.get(peer) || peer.deserializeAttachment();
+            if (session?.pid === pid) send(peer, text);
+          }
+        },
         commitCarve: (v, meta, p) => this.commitCarve(v, meta, p),
         send: o => send(ws, JSON.stringify(o)),
         toOthers: o => this.broadcast(o, ws),

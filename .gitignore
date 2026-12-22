@@ -3,3 +3,5 @@ node_modules/
 .dev.vars
 *.blend1
 dev/.data/
+
+__pycache__/

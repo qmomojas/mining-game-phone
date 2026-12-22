@@ -10,7 +10,7 @@ PROBE = "(()=>{const W=__game.W; let s=0; for(let z=-2;z<=2;z+=0.5) for(let y=0.
 async def open_screen(b, errs, tag):
     pg = await b.new_page(viewport={"width":800,"height":450}); await route(pg)
     pg.on("pageerror", lambda e: errs.append(tag+':'+str(e)[:300]))
-    await pg.goto("http://localhost:8787/"); await pg.wait_for_function("window.__game && __game.W && __game.WI.online", timeout=120000)
+    await pg.goto("http://localhost:8787/mine.html"); await pg.wait_for_function("window.__game && __game.W && __game.WI.online", timeout=120000)
     return pg
 async def main():
     async with async_playwright() as p:

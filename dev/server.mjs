@@ -9,6 +9,7 @@ import path from 'node:path';
 import url from 'node:url';
 import {PAGE, PER, WORLD_RADIUS, validWorldId, newMeta} from '../worker/worldlog.js';
 import {worldMessage, ensureCap} from '../worker/worldcore.js';
+import {limitMarket} from '../worker/market.js';
 import {view} from '../worker/game.js';
 import {oreIndex} from '../worker/ore.js';
 import {allowOrigin, relayMessage} from '../worker/relay.js';
@@ -19,6 +20,11 @@ const DATA = path.resolve(process.env.DEV_DATA_DIR || path.join(here, '.data'));
 const PORT = Number(process.argv[2] ?? 8787);
 const TYPES = {'.html':'text/html; charset=utf-8', '.js':'text/javascript', '.css':'text/css', '.json':'application/json', '.svg':'image/svg+xml', '.png':'image/png', '.webp':'image/webp', '.glb':'model/gltf-binary'};
 const CODE = /^[A-Z0-9]{4,8}$/;
+// Cloudflare 靜態頁可省略 .html，本機也支援相同的入口。
+const PAGES = new Map([
+  ['/', 'index.html'], ['/mine', 'mine.html'],
+  ['/phone', 'phone.html'], ['/dive-pad', 'dive-pad.html'],
+]);
 const rooms = new Map();   // code -> {screen, pad}
 
 const server = http.createServer((req, res) => {
@@ -29,7 +35,7 @@ const server = http.createServer((req, res) => {
   if (m) { res.writeHead(302, {Location:`/phone.html?room=${m[1].toUpperCase()}`}); return res.end(); }
   let file;
   try {
-    file = fs.realpathSync(path.join(ROOT, pathname === '/' ? 'index.html' : pathname));
+    file = fs.realpathSync(path.join(ROOT, PAGES.get(pathname) ?? pathname));
     if (!file.startsWith(ROOT + path.sep) || !fs.statSync(file).isFile()) file = null;
   } catch { file = null; }
   if (!file) { res.writeHead(404); return res.end('not found'); }
@@ -107,12 +113,13 @@ function world(id) {
   const w = {
     meta: saved ? saved.meta : newMeta(id), log: saved?.log ?? [],
     players: Object.assign(Object.create(null), saved?.players), socks: new Set(), queue: Promise.resolve(),
+    lots: saved?.lots ?? [], trades: Object.assign(Object.create(null), saved?.trades),
     save() {
       // Persist the full local snapshot before replying. Rename prevents a
       // restart halfway through the write from truncating the previous save.
       fs.mkdirSync(DATA, {recursive:true});
       const staging = file + '.' + process.pid + '.tmp';
-      fs.writeFileSync(staging, JSON.stringify({meta:w.meta, log:w.log, players:w.players}));
+      fs.writeFileSync(staging, JSON.stringify({meta:w.meta, log:w.log, players:w.players, lots:w.lots, trades:w.trades}));
       fs.renameSync(staging, file);
     },
   };
@@ -125,6 +132,7 @@ function world(id) {
 
 function joinWorld(w, me) {
   const m = w.meta, conn = {};
+  me.session = conn;
   const local = ['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(me.s.remoteAddress);
   function broadcast(o, except) {
     const text = JSON.stringify(o);
@@ -134,6 +142,18 @@ function joinWorld(w, me) {
     meta:m, me:conn, ore:w.ore,
     getPlayer: async pid => Object.hasOwn(w.players, pid) ? structuredClone(w.players[pid]) : undefined,
     savePlayer: async p => { w.players[p.pid] = structuredClone(p); w.save(); },
+    getLots: async () => structuredClone(w.lots),
+    getReceipt: async key => w.trades[key],
+    async commitMarket(lots, players, key, receipt) {
+      w.lots = lots;
+      for (const p of players) w.players[p.pid] = p;
+      if (key) w.trades[key] = receipt;
+      w.save();
+    },
+    toPlayer(pid, o) {
+      const text = JSON.stringify(o);
+      for (const peer of w.socks) if (peer !== me && peer.session.pid === pid) peer.send(text);
+    },
     async commitCarve(v, updatedMeta, p) {
       w.log.push(...v.c);
       Object.assign(m, updatedMeta);
@@ -179,6 +199,10 @@ function joinWorld(w, me) {
       let x;
       try { x = JSON.parse(text); } catch { return; }
       if (typeof x?.t !== 'string') return;
+      if (x.t === 'market') {
+        const limited = limitMarket(me, x);
+        if (limited) return io.send(limited);
+      }
       w.queue = w.queue.then(() => handle(x)).catch(e => {
         console.error('local world update failed', m.id, e);
         worlds.delete(m.id);
@@ -227,7 +251,9 @@ server.on('upgrade', (req, socket, head) => {
     origin = new URL('http://' + req.headers.host).origin;
     u = new URL(req.url, origin);
   } catch { return reject('400 Bad Request'); }
-  if (!allowOrigin(req.headers.origin, origin)) return reject('403 Forbidden');
+  const preview = process.env.CODEX_PREVIEW_HOST;
+  if (!allowOrigin(req.headers.origin, origin) &&
+      !(preview && req.headers.origin === 'https://' + preview)) return reject('403 Forbidden');
   const key = req.headers['sec-websocket-key'];
   if (req.headers.upgrade?.toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' ||
       !key || Buffer.from(key, 'base64').length !== 16) return reject('400 Bad Request');
@@ -252,4 +278,4 @@ server.on('upgrade', (req, socket, head) => {
   socket.on('data', chunk => me.feed(chunk, h.msg));
   if (head.length) me.feed(head, h.msg);
 });
-server.listen(PORT, () => console.log(`dev server http://localhost:${server.address().port}`));
+server.listen(PORT, process.env.CODEX_PREVIEW_HOST ? '0.0.0.0' : undefined, () => console.log(`dev server http://localhost:${server.address().port}`));
